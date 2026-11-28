@@ -112,3 +112,8 @@ test("snapshot: matched to the nearest published place within 25 km", async () =
   assert.ok(s.normals);
   await assert.rejects(snap.loadSnapshot(net(null), { ...STOCKHOLM, lat: 57.7, lon: 11.97 }, "./"), (e) => e.status === 404, "Göteborg has no snapshot");
 });
+
+test("open-meteo forecast: 200 with history but no forecast days is invalid", async () => {
+  const n = createNet({ fetchImpl: async () => new Response(JSON.stringify(fixture("openmeteo-forecast-no-future.json")), { status: 200 }) });
+  await assert.rejects(om.forecast(n, STOCKHOLM, FIXTURE_NOW), (e) => e.kind === "invalid" && /forecast days missing/.test(e.message));
+});

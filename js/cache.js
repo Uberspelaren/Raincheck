@@ -29,7 +29,9 @@ export class IdbCache {
       if (!db.objectStoreNames.contains("days")) db.createObjectStore("days", { keyPath: ["place", "date"] });
       if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: ["place", "key"] });
     };
-    return new IdbCache(await req(r));
+    const db = await req(r);
+    db.onversionchange = () => db.close(); // let a newer tab upgrade the schema
+    return new IdbCache(db);
   }
   store(name, mode = "readonly") { return this.db.transaction(name, mode).objectStore(name); }
   async getDays(place, from, to) {

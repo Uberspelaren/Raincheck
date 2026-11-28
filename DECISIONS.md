@@ -16,3 +16,9 @@
 - 2026-11-28: The snapshot file currently committed was built from MET Norway only (Open-Meteo answered 429 from the build machine). The first scheduled run fills in history and normals.
 - 2026-11-28: SMHI (optional step 4 in PLAN.md) is not built. The archive and the snapshot cover history; revisit if both prove unreliable.
 - 2026-11-28 (dead end): `node --test test/` does not run a directory on Node 22; use `npm test` (`node --test "test/*.test.mjs"`).
+- 2026-11-28 (review of PR #1): An Open-Meteo forecast answer with fewer than 5 of today..today+9 carrying data is treated as invalid, so MET and the snapshot get their turn and the empty answer is not cached as fresh.
+- 2026-11-28 (review): After a MET Norway fallback the answer is reused for 30 min (Open-Meteo answers for 1 h); when that runs out the chain starts with Open-Meteo again.
+- 2026-11-28 (review): When neither the snapshot nor the cache covers any of the next ten days, the status line says "Ingen aktuell prognos (senast <datum>)" instead of claiming a saved forecast.
+- 2026-11-28 (review): The service worker gives the network 3 s per shell request, then serves the cache; after one timeout it serves cached files at once for 30 s, otherwise a module graph several levels deep would pay 3 s per level.
+- 2026-11-28 (review): A long swipe back goes to the latest julafton strictly before the first day on screen (from 25 Dec it lands on the 24th). This replaces the mockup's "before anchor − 1".
+- 2026-11-28 (review): Pages publishes a staged `_site/` with only the served files; test/, docs/, scripts/ and .claude/ are not published.

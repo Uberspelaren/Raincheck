@@ -1,7 +1,7 @@
 // Open-Meteo: forecast (with 92 past days), archive by month, 30-year normals, geocoding.
 // Every response is treated as untrusted: shapes are checked and every number clamped.
 import { FetchError } from "../net.js";
-import { cleanDay, cleanPlace, cleanText, computeNormals, dayNum, hasData, isoOf, num, wmoCond, monthRange } from "../model.js";
+import { cleanDay, cleanPlace, cleanText, computeNormals, dayNum, hasData, isoOf, num, wmoCond, monthRange, todayIn } from "../model.js";
 
 export const OM_FORECAST = "https://api.open-meteo.com/v1/forecast";
 export const OM_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
@@ -72,8 +72,18 @@ export function parseOpenMeteo(json, src, fetchedAt) {
 export async function forecast(net, place, now = Date.now()) {
   const u = `${OM_FORECAST}?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}&hourly=${HOURLY}&daily=${DAILY}&wind_speed_unit=ms&timezone=auto&past_days=92&forecast_days=11`;
   const json = await net.getJSON(u);
-  return { ...parseOpenMeteo(json, "om", now), source: "om" };
+  const r = parseOpenMeteo(json, "om", now);
+  // 200 with history but no forecast is a failure, not "live": let MET / the snapshot take over
+  const today = todayIn(now, r.timezone, r.utcOffsetSeconds);
+  if (forecastDays(r.days, today) < MIN_FORECAST_DAYS) throw invalid("forecast days missing");
+  return { ...r, source: "om" };
 }
+
+/** How many of today..today+9 carry data. */
+export function forecastDays(days, today) {
+  return days.filter((d) => d.n >= today && d.n <= today + 9 && hasData(d)).length;
+}
+export const MIN_FORECAST_DAYS = 5;
 
 /** One calendar month from the archive, hourly and daily. `ym` = "YYYY-MM". */
 export async function archiveMonth(net, place, ym, today, now = Date.now()) {

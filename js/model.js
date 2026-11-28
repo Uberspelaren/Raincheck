@@ -167,10 +167,10 @@ export function makeNav(today, start = START_N) {
   return {
     start, end, maxA, clampA, clampD,
     small: (anchor, dir) => clampA(anchor + dir * 7),
-    /** dir < 0: previous julafton (before the one on screen); dir > 0: back to today. */
+    /** dir < 0: the latest julafton strictly before the anchor; dir > 0: back to today. */
     big(anchor, dir) {
       if (dir > 0) return anchor < today ? today : maxA;
-      const l = previousLandmark("jul", anchor - 1);
+      const l = previousLandmark("jul", anchor);
       return l && l.n >= start ? l.n : start;
     },
   };

@@ -1,7 +1,10 @@
 // Service worker: the app shell opens offline. Network first, so a deploy reaches the phone at once;
 // the cache is only the offline fallback. Weather API calls are not touched (the app caches those
 // in IndexedDB). Entries are cached one by one, so one failure cannot break the install.
-const CACHE = "raincheck-v1";
+const CACHE = "raincheck-v2";
+const NET_TIMEOUT_MS = 3000;
+const SLOW_MS = 30000; // after a timeout, serve cached files at once for a while
+let slowUntil = 0;
 const SHELL = [
   "./", "index.html", "css/app.css", "manifest.webmanifest", "places.json",
   "js/main.js", "js/model.js", "js/net.js", "js/cache.js", "js/data.js",
@@ -38,15 +41,32 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== self.location.origin) return; // weather APIs: straight to the network
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
-    try {
-      const r = await fetch(req);
+    const cached = async () => (await c.match(req, { ignoreSearch: true })) || (req.mode === "navigate" ? await c.match("index.html") : undefined);
+    const net = fetch(req).then((r) => {
       if (r.ok && r.type === "basic" && !r.redirected) c.put(req, r.clone()).catch(() => {});
       return r;
-    } catch {
-      const hit = await c.match(req, { ignoreSearch: true });
+    });
+    net.catch(() => {}); // a late failure after the timeout must not surface as unhandled
+    if (Date.now() < slowUntil) {
+      // the network just stalled: don't pay the timeout again for every module of the shell
+      const hit = await cached();
       if (hit) return hit;
-      if (req.mode === "navigate") { const shell = await c.match("index.html"); if (shell) return shell; }
+    }
+    // A stalled connection must not hang the shell: after NET_TIMEOUT_MS use the cache if it has the file.
+    let timer;
+    const slow = new Promise((resolve) => { timer = setTimeout(resolve, NET_TIMEOUT_MS, "timeout"); });
+    try {
+      const first = await Promise.race([net, slow]);
+      if (first !== "timeout") { slowUntil = 0; return first; }
+      slowUntil = Date.now() + SLOW_MS;
+      const hit = await cached();
+      return hit || (await net);
+    } catch {
+      const hit = await cached();
+      if (hit) return hit;
       return new Response("offline", { status: 503, headers: { "content-type": "text/plain" } });
+    } finally {
+      clearTimeout(timer);
     }
   })());
 });

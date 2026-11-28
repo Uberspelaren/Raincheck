@@ -85,12 +85,12 @@ test("main screen: ten rows and the dock fit at 390x720 with no page scroll", { 
       const rows = [...document.querySelectorAll(".row")];
       const dockTop = document.getElementById("dock").getBoundingClientRect().top;
       return { n: rows.length, lastBottom: rows.at(-1).getBoundingClientRect().bottom, dockTop,
-        scrollH: document.scrollingElement.scrollHeight, innerH: innerHeight, status: document.getElementById("status").hidden };
+        scrollH: document.scrollingElement.scrollHeight, innerH: innerHeight };
     });
     assert.equal(m.n, 10);
     assert.ok(m.lastBottom <= m.dockTop, `last row ${m.lastBottom} hidden under dock ${m.dockTop}`);
     assert.ok(m.scrollH <= m.innerH, `page scrolls: ${m.scrollH} > ${m.innerH}`);
-    assert.equal(m.status, true, "no degraded notice when live data arrived");
+    await page.waitForFunction(() => document.getElementById("status").hidden, null, { timeout: 5000 }); // no notice once live data arrived
     assert.match(await page.textContent("#rel"), /Prognos 10 dagar/);
     await page.screenshot({ path: path.join(OUT, `main-${scheme}.png`) });
     assert.deepEqual(errors, []);
@@ -266,5 +266,50 @@ test("place search: results are text, never markup; picking one switches place",
   assert.match(await page.textContent("#region"), /<b>Uppsala län<\/b>, Sverige/);
   await waitRows(page);
   assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("today rolls over at local midnight while the app stays open", { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block" });
+  await routeData(ctx);
+  const page = await ctx.newPage();
+  await page.clock.install({ time: new Date("2026-11-28T22:59:00Z") }); // 23:59 in Stockholm
+  await page.goto(srv.url);
+  await waitRows(page);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
+  await page.clock.fastForward("02:00");
+  await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
+  assert.match(await page.textContent(".row >> nth=0"), /Idag\s*29 nov/);
+  await ctx.close();
+});
+
+test("service worker: a stalled network falls back to the cached shell within a few seconds", { skip }, async () => {
+  const { ctx, page } = await newPage({ serviceWorkers: "allow" });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.reload();
+  await waitRows(page);
+  assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
+  // every request to the site now hangs forever (the API fixtures still answer)
+  await ctx.route((url) => url.href.startsWith(srv.url), () => new Promise(() => {}));
+  const t0 = Date.now();
+  await page.reload({ waitUntil: "commit", timeout: 15000 });
+  await waitRows(page);
+  assert.ok(Date.now() - t0 < 9000, `shell took ${Date.now() - t0} ms`);
+  await ctx.close();
+});
+
+test("IndexedDB: the app closes its connection when a newer version wants to upgrade", { skip }, async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  const outcome = await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open("raincheck", 99);
+    r.onblocked = () => resolve("blocked");
+    r.onsuccess = () => { r.result.close(); resolve("upgraded"); };
+    r.onerror = () => resolve("error");
+    setTimeout(() => resolve("timeout"), 3000);
+  }));
+  assert.equal(outcome, "upgraded");
   await ctx.close();
 });

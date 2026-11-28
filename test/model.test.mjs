@@ -66,8 +66,8 @@ test("navigation: short = 7 days, long back = previous julafton, long forward = 
   assert.equal(isoOf(nav.big(today, -1)), "2025-12-24");
   // from a julafton the next long swipe goes one more year back
   assert.equal(isoOf(nav.big(dayNum("2025-12-24"), -1)), "2024-12-24");
-  // the day after julafton: anchor-1 is julafton itself, so it jumps a year further
-  assert.equal(isoOf(nav.big(dayNum("2025-12-25"), -1)), "2024-12-24");
+  // the day after julafton: julafton is strictly before the anchor, so it is not skipped
+  assert.equal(isoOf(nav.big(dayNum("2025-12-25"), -1)), "2025-12-24");
   assert.equal(nav.big(dayNum("2025-12-24"), 1), today);
   assert.equal(nav.big(today, 1), nav.maxA);
   assert.equal(nav.clampA(dayNum("1900-01-01")), nav.start);

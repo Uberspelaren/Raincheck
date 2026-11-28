@@ -10,6 +10,7 @@ import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
 
 export const FORECAST_TTL_MS = 3600e3;
+export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
 const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
 const MAX_MONTHS_PER_CALL = 3;
 
@@ -94,6 +95,18 @@ export class WeatherData {
     return this._snap;
   }
 
+  /** Does memory hold any of today..today+9? */
+  hasForecast() {
+    const t = this.today();
+    for (let n = t; n <= t + 9; n++) if (hasData(this.days.get(n))) return true;
+    return false;
+  }
+  noForecast(at, errors) {
+    let when = "";
+    if (at) { const d = new Date(localParts(at, this.tz, this.offset).n * 864e5); when = ` (senast ${d.getUTCDate()} ${MON[d.getUTCMonth()]})`; }
+    return { layer: "stale", at, errors, retry: true, text: `Ingen aktuell prognos${when}` };
+  }
+
   setStatus(s) { this.status = s; this.onChange("status"); }
 
   /** Stale-while-revalidate forecast. Resolves with the final status; never rejects. */
@@ -109,9 +122,14 @@ export class WeatherData {
       if (cached) {
         this.status = { layer: "cache", at: meta?.at || 0, text: `Visar sparad data från ${this.when(meta?.at)} · uppdaterar…`, pending: true };
         this.onChange("days");
+      } else {
+        this.setStatus({ layer: "loading", at: 0, text: "Hämtar väder…", pending: true });
       }
-      if (!force && meta && meta.source === "om" && age >= 0 && age < FORECAST_TTL_MS && cached) {
-        return this.setStatus({ layer: "fresh", at: meta.at, text: null });
+      const ttl = meta?.source === "om" ? FORECAST_TTL_MS : meta?.source === "met" ? MET_TTL_MS : 0;
+      if (!force && cached && age >= 0 && age < ttl) {
+        return this.setStatus(meta.source === "om"
+          ? { layer: "fresh", at: meta.at, text: null }
+          : { layer: "met", at: meta.at, text: "Prognos från MET Norway (reserv)" });
       }
       const errors = {};
       // 2. Open-Meteo
@@ -148,6 +166,7 @@ export class WeatherData {
         await this.apply(s.days);
         this.onChange("days");
         const usedCache = s.generatedAt < (meta?.at || 0);
+        if (!this.hasForecast()) return this.setStatus(this.noForecast(Math.max(s.generatedAt, meta?.at || 0), errors));
         return this.setStatus({
           layer: "snapshot", at: s.generatedAt, errors, retry: true,
           text: usedCache ? `Visar sparad data från ${this.when(meta.at)}` : `Visar sparad prognos från ${this.when(s.generatedAt)}`,
@@ -156,6 +175,7 @@ export class WeatherData {
       // 5. whatever the cache had
       const any = [...this.days.values()].some(hasData);
       this.onChange("days");
+      if (any && !this.hasForecast()) return this.setStatus(this.noForecast(meta?.at || 0, errors));
       if (any) return this.setStatus({ layer: "cache", at: meta?.at || 0, errors, retry: true, text: `Visar sparad data från ${this.when(meta?.at)}` });
       return this.setStatus({ layer: "none", at: 0, errors, retry: true, text: "Ingen väderdata just nu." });
     };

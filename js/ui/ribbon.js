@@ -58,7 +58,8 @@ export function createRibbon({ rib, track, canvas, range, onScrub }) {
     if (today >= n0 && today <= n1) {
       const xt = x(today) + PX / 2;
       g.fillStyle = c("--accent"); g.fillRect(xt - 1, 26, 2, 14);
-      g.font = "600 9px 'IBM Plex Mono', monospace"; g.fillText("IDAG", xt, 11);
+      // beside the marker, clear of the needle at the centre
+      g.font = "600 9px 'IBM Plex Mono', monospace"; g.textAlign = "left"; g.fillText("IDAG", xt + 5, 12); g.textAlign = "center";
     }
   }
 

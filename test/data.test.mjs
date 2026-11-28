@@ -4,9 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createNet } from "../js/net.js";
 import { MemoryCache } from "../js/cache.js";
-import { WeatherData, FORECAST_TTL_MS } from "../js/data.js";
+import { WeatherData, FORECAST_TTL_MS, MET_TTL_MS } from "../js/data.js";
 import { dayNum, hasData, STOCKHOLM } from "../js/model.js";
-import { mockFetch, FIXTURE_NOW } from "./helpers/fixtures.mjs";
+import { mockFetch, fixture, FIXTURE_NOW } from "./helpers/fixtures.mjs";
 
 const TODAY = dayNum("2026-11-28");
 const MODES = ["500", "429", "timeout", "invalid", "network"];
@@ -186,4 +186,63 @@ test("switching place mid-flight does not mix places", async () => {
   await data.setPlace({ ...STOCKHOLM, id: "57.71,11.97", lat: 57.71, lon: 11.97, name: "Göteborg" });
   await p;
   assert.equal(tenDays(data), 0);
+});
+
+test("Open-Meteo 200 with history but no forecast -> MET Norway, not 'live'", async () => {
+  const calls = [];
+  const base = mockFetch(null, calls);
+  const fetchImpl = async (u, o) => (isOM(String(u))
+    ? (calls.push(String(u)), new Response(JSON.stringify(fixture("openmeteo-forecast-no-future.json")), { status: 200 }))
+    : base(u, o));
+  const cache = new MemoryCache();
+  const data = new WeatherData({ cache, net: createNet({ fetchImpl, retryDelayMs: 1 }), now: () => FIXTURE_NOW });
+  await data.setPlace(STOCKHOLM);
+  const s = await data.refreshForecast();
+  assert.equal(s.layer, "met");
+  assert.ok(tenDays(data) >= 9);
+  assert.equal((await cache.getMeta(STOCKHOLM.id, "forecast")).source, "met", "Open-Meteo's empty answer is not cached as fresh");
+});
+
+test("snapshot or cache without any of the next ten days: 'Ingen aktuell prognos', with retry", async () => {
+  const later = FIXTURE_NOW + 30 * 864e5; // the snapshot fixture ends at 2026-12-08
+  const { data } = await make({ fail: (u) => (isSnap(u) ? null : "500"), now: later });
+  const s = await data.refreshForecast();
+  assert.equal(s.layer, "stale");
+  assert.equal(s.text, "Ingen aktuell prognos (senast 28 nov)");
+  assert.equal(s.retry, true);
+  const cache = new MemoryCache();
+  await (await make({ cache })).data.refreshForecast();
+  const { data: d2 } = await make({ cache, fail: () => "network", now: later });
+  const s2 = await d2.refreshForecast();
+  assert.equal(s2.text, "Ingen aktuell prognos (senast 28 nov)");
+});
+
+test("after a MET fallback: MET answer reused for 30 min, then Open-Meteo is tried first again", async () => {
+  const cache = new MemoryCache();
+  const first = await make({ cache, fail: (u) => (isOM(u) ? "500" : null) });
+  assert.equal((await first.data.refreshForecast()).layer, "met");
+  const soon = await make({ cache, now: FIXTURE_NOW + 10 * 60e3 });
+  const s = await soon.data.refreshForecast();
+  assert.equal(soon.calls.length, 0, "no MET call on every visibilitychange");
+  assert.equal(s.layer, "met");
+  assert.match(s.text, /MET Norway/);
+  const later = await make({ cache, now: FIXTURE_NOW + MET_TTL_MS + 60e3 });
+  assert.equal((await later.data.refreshForecast()).layer, "live");
+  assert.ok(isOM(later.calls[0]));
+  assert.equal(later.calls.filter(isMET).length, 0);
+});
+
+test("first run with an empty cache says 'Hämtar väder…' at once", async () => {
+  const net = createNet({ fetchImpl: async (u, o) => { await new Promise((r) => setTimeout(r, 20)); return mockFetch()(u, o); } });
+  const data = new WeatherData({ cache: new MemoryCache(), net, now: () => FIXTURE_NOW });
+  await data.setPlace(STOCKHOLM);
+  const texts = [];
+  data.onChange = (w) => { if (w === "status") texts.push(data.status.text); };
+  const p = data.refreshForecast();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(data.status.text, "Hämtar väder…");
+  assert.equal(data.status.pending, true);
+  await p;
+  assert.equal(texts[0], "Hämtar väder…");
+  assert.equal(data.status.text, null);
 });

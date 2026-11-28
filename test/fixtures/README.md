@@ -15,3 +15,7 @@ Built by hand in the same shape (Open-Meteo answered 429 by then):
 - `snapshot-stockholm.json` – output of `buildSnapshot()` in `scripts/snapshot.mjs` run over the fixtures above.
 
 `test/helpers/fixtures.mjs` maps any data URL to these files and slices archive responses to the requested dates.
+
+Derived:
+
+- `openmeteo-forecast-no-future.json` – the forecast fixture with every value from 2026-11-28 on set to `null`: a 200 that has history but no forecast.

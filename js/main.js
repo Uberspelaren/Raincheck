@@ -240,6 +240,12 @@ async function boot() {
   if (firstRun) geolocateOnce((p) => switchPlace(p));
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshToday(); data.refreshForecast(); } });
+  // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
+  setInterval(() => {
+    const before = today;
+    refreshToday();
+    if (today !== before) { renderAll(); data.refreshForecast(); needData(); }
+  }, 60e3);
 
   window.__raincheck = { data, get anchor() { return anchor; }, get detail() { return detail; } }; // for the smoke test and debugging
 }
