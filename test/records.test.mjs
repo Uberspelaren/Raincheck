@@ -168,6 +168,20 @@ test("ensureRecords: the retry button skips the 10-minute wait; a 429 still wait
   assert.match(v.text, /kunde inte hämtas/);
 });
 
+test("ensureRecords: the weekly top-up asks only for the days after the stored ones", async () => {
+  const cache = new MemoryCache();
+  await (await make({ cache })).data.ensureRecords();
+  const later = FIXTURE_NOW + OPEN_CHUNK_TTL_MS + 864e5;
+  const { data, calls } = await make({ cache, now: later });
+  const v = await data.ensureRecords();
+  const rc = calls.filter(isRecords);
+  assert.equal(rc.length, 1);
+  assert.match(rc[0], /start_date=2026-07-02&end_date=2026-11-30/, "from the day after the stored last day (the fixture ends 2026-07-01)");
+  assert.equal(v.complete, true);
+  assert.equal(v.lists.warm[0].n, dayNum("1975-08-08"), "older lists kept");
+  assert.ok(v.lists.warm.some((e) => e.n === dayNum("2022-07-21")));
+});
+
 test("ensureRecords: a failed refresh of the open chunk keeps the lists and shows no notice", async () => {
   const cache = new MemoryCache();
   await (await make({ cache })).data.ensureRecords();
@@ -235,9 +249,24 @@ test("ensureRecords: chunks are paced, keep going in the background, tell what i
   const v3 = await data.ensureRecords();
   assert.equal(calls.filter(isRecords).length, 6, "the hourly cap holds across places (18 + 6 = 24)");
   assert.match(v3.text, /hämtas om en stund/);
+  // an app restart does not reset the count: the log is in the cache
+  const again = await make({ cache: data.cache, now: FIXTURE_NOW + 2000 });
+  await again.data.setPlace(other);
+  assert.match((await again.data.ensureRecords()).text, /hämtas om en stund/);
+  assert.equal(again.calls.filter(isRecords).length, 0);
   setNow(FIXTURE_NOW + 3600e3 + 1);
   const v4 = await data.ensureRecords();
   assert.equal(v4.complete, true);
+  // a third place the same day: 36 chunks a day in all (18 + 18 so far)
+  const third = { ...STOCKHOLM, id: "65.58,22.15", name: "Luleå", lat: 65.58, lon: 22.15 };
+  await data.setPlace(third);
+  calls.length = 0;
+  setNow(FIXTURE_NOW + 3 * 3600e3);
+  const v5 = await data.ensureRecords();
+  assert.equal(calls.filter(isRecords).length, 0, "the daily cap holds");
+  assert.match(v5.text, /hämtas om en stund/);
+  setNow(FIXTURE_NOW + 864e5 + 1);
+  assert.equal((await data.ensureRecords()).complete, true, "the next day it carries on");
 });
 
 test("summarizeChunk: a record next to a chunk border survives the spacing on both sides", () => {

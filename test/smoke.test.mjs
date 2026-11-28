@@ -255,6 +255,22 @@ test("records: older years keep loading after the sheet closes, and the sheet sa
   await ctx.close();
 });
 
+test("records: they load in the background after start, so the sheet is full when it is opened", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
+  assert.equal(await page.evaluate(() => window.__raincheck.data.records), null, "not before the ten days are up and a few seconds have passed");
+  // under load the run may already sleep one 20 s pace before the 0 above applies
+  await page.waitForFunction(() => window.__raincheck.data.records?.complete === true, null, { timeout: 45000 });
+  await page.click("#recBtn");
+  await page.waitForTimeout(300);
+  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
+  assert.equal(await page.isVisible("#recProg"), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("records: archive down -> a Swedish notice and a retry, never an empty sheet", { skip }, async () => {
   const { ctx, page, errors } = await newPage({ mode: { "archive-api.open-meteo.com": "500" } });
   await page.goto(srv.url);

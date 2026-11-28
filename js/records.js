@@ -139,6 +139,17 @@ export function chunkStale(stored, chunk, now) {
   return now - stored.at > OPEN_CHUNK_TTL_MS && (stored.last ?? 0) < chunk.to;
 }
 
+/** Candidates of a stored block plus those of its newest days: best first, unspaced (the view spaces them). */
+export function mergeLists(a, b) {
+  const out = {};
+  for (const c of CATS) {
+    const all = [...(a?.[c.id] || []), ...(b?.[c.id] || [])];
+    const byDay = new Map(all.map((e) => [e.n, e])); // a day fetched again replaces the old value
+    out[c.id] = [...byDay.values()].sort((x, y) => c.dir * (y.v - x.v) || y.n - x.n).slice(0, KEEP + EDGE_KEEP);
+  }
+  return out;
+}
+
 /**
  * The view: final top lists over every stored chunk, and which years they cover.
  * `chunks` = stored chunks keyed by start year; `plan` = chunksUntil(...).

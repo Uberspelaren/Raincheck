@@ -10,17 +10,20 @@ import * as om from "./providers/openmeteo.js";
 import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
 import { StationLayer, overlayStation } from "./stations.js";
-import { chunksUntil, chunkStale, cleanRecords, recordsView, RECORDS_START_YEAR as RECORDS_FIRST_YEAR } from "./records.js";
+import { chunksUntil, chunkStale, cleanRecords, mergeLists, recordsView, RECORDS_START_YEAR as RECORDS_FIRST_YEAR } from "./records.js";
 
 export const FORECAST_TTL_MS = 3600e3;
 export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
 const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
 const MAX_MONTHS_PER_CALL = 3;
-// Open-Meteo's free tier allows about 600 counted calls a minute and 5 000 an hour per IP; one five-year
-// records chunk counts about 130. Chunks go out at most every 15 s (~520 a minute) and at most 24 an hour
-// (~3 100), which leaves room for the forecast, archive months and normals.
-export const RECORDS_PACE_MS = 15e3;
+// Open-Meteo's free tier allows about 600 counted calls a minute, 5 000 an hour and 10 000 a day per IP;
+// one five-year records chunk counts about 130. Records chunks go out at most every 20 s (~390 a minute),
+// 24 an hour (~3 100) and 36 a day (~4 700), counted across places and app restarts (the log is kept in
+// the cache). That leaves at least a third of each limit for the forecast, archive months and normals.
+export const RECORDS_PACE_MS = 20e3;
 export const RECORDS_CHUNKS_PER_HOUR = 24;
+export const RECORDS_CHUNKS_PER_DAY = 36;
+const SENT_KEY = ["*", "recordsSent"]; // not per place: the quota is per IP
 export const RECORDS_RETRY_MS = 10 * 60e3; // after a failed records fetch, wait before asking again (the retry button skips it)
 
 export class WeatherData {
@@ -32,7 +35,7 @@ export class WeatherData {
     this.status = { layer: "init", text: null, at: 0 };
     this.history = { text: null, busy: false };
     this.recordsPaceMs = RECORDS_PACE_MS;
-    this._recSent = []; // times of records requests, across places (the quota is per IP)
+    this._recSent = null; // times of records requests in the last day, loaded from the cache
     this.stations = new StationLayer({ net, cache, now, base, log, ...(providers.smhi ? { providers: providers.smhi } : {}) });
   }
 
@@ -325,16 +328,29 @@ export class WeatherData {
           await new Promise((r) => setTimeout(r, this.recordsPaceMs));
           if (this.place !== place) return; // a closed sheet does not stop the run: the next open shows the result
         }
-        this._recSent = this._recSent.filter((t) => this.now() - t < 3600e3);
-        if (this._recSent.length >= RECORDS_CHUNKS_PER_HOUR) {
+        if (!this._recSent) {
+          const s = await this.safe(() => this.cache.getMeta(...SENT_KEY));
+          this._recSent = Array.isArray(s) ? s.filter((t) => Number.isFinite(t)).slice(-200) : [];
+          if (this.place !== place) return;
+        }
+        const now = this.now();
+        this._recSent = this._recSent.filter((t) => t <= now && now - t < 864e5);
+        if (this._recSent.filter((t) => now - t < 3600e3).length >= RECORDS_CHUNKS_PER_HOUR || this._recSent.length >= RECORDS_CHUNKS_PER_DAY) {
           const text = missingText();
           return show({ busy: false, text: text && text.replace("kunde inte hämtas just nu", "hämtas om en stund"), retry: false });
         }
-        this._recSent.push(this.now());
+        this._recSent.push(now);
+        this.safe(() => this.cache.setMeta(...SENT_KEY, this._recSent));
         try {
-          const r = await this.providers.om.recordsChunk(this.net, place, c);
+          // a block already stored is only topped up with the days after its last one, never fetched whole again
+          const have = stored.chunks[c.key];
+          const from = have && Number.isFinite(have.last) ? have.last + 1 : c.from;
+          const r = from > c.to ? { lists: {}, last: null, days: 0 }
+            : await this.providers.om.recordsChunk(this.net, place, { ...c, from, partial: from !== c.from });
           if (this.place !== place) return;
-          stored.chunks[c.key] = { lists: r.lists, last: r.last, days: r.days, at: this.now(), complete: c.complete };
+          stored.chunks[c.key] = have
+            ? { lists: mergeLists(have.lists, r.lists), last: r.last ?? have.last, days: have.days + r.days, at: this.now(), complete: c.complete }
+            : { lists: r.lists, last: r.last, days: r.days, at: this.now(), complete: c.complete };
           await this.safe(() => this.cache.setMeta(place.id, "records", stored));
           if (this.place !== place) return;
           const v = recordsView(stored, plan);
