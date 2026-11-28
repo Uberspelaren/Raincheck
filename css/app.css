@@ -45,6 +45,15 @@ a{color:var(--accent)}
 .when .rel{font-size:13px;color:var(--muted);display:block}
 .when .rel.past{color:var(--past)}
 .when .span{font-size:15px;font-weight:600}
+/* the way to the records: a small, quiet icon at the right end of the status line, so the header stays as approved.
+   It overhangs the line by a few px (negative margins) so the line, and with it the ten rows, keeps its height. */
+.subline{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-width:0}
+.subline .status{flex:1 1 auto;min-width:0}
+.recbtn{flex:0 0 auto;width:26px;height:26px;margin:-5px 2px -5px 0;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.recbtn svg{width:15px;height:15px}
+.recbtn{position:relative}
+.recbtn::after{content:"";position:absolute;inset:-9px} /* a bigger touch target, same look and layout */
+.recbtn:active{transform:scale(.95)}
 
 /* degraded-state line: small, never blocking */
 .status{margin:-2px 0 0;font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center;flex:0 0 auto;min-height:18px}
@@ -144,8 +153,8 @@ a{color:var(--accent)}
 .note.left{text-align:left}
 body.detail .quick{display:none}
 
-/* place sheet covers the dock */
-.place-sheet{z-index:30;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+/* place and records sheets cover the dock */
+.place-sheet,.rec-sheet{z-index:30;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
 .search{width:100%;font:inherit;font-size:17px;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
 .plist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .plist:empty{display:none}
@@ -158,6 +167,22 @@ body.detail .quick{display:none}
 .sub{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:10px 0 0}
 .themes{display:flex;gap:6px}
 .q.wide{align-self:flex-start}
+
+/* records: compact rows, a little taller than the hourly table's */
+.recs{display:flex;flex-direction:column;gap:4px}
+.rcat .sub{margin:8px 0 5px;display:flex;justify-content:space-between;align-items:baseline}
+.rcat .sub small{font-weight:400;letter-spacing:0;text-transform:none;font-size:11px}
+.rec-sheet .status.empty{display:none}
+.rcat .note{margin:0}
+.rlist{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.rlist li+li .rrow{border-top:1px solid color-mix(in oklch,var(--line) 60%,transparent)}
+.rrow{width:100%;height:32px;display:grid;grid-template-columns:14px 52px minmax(0,1fr) auto;align-items:baseline;gap:10px;padding:7px 12px 0;border:0;background:none;text-align:left;cursor:pointer;font-size:13px}
+.rrow:active{background:var(--chip)}
+.rk{color:var(--muted);font-size:11px}
+.rv{font-weight:500;font-size:14px;white-space:nowrap;text-align:right}
+.rv.warm{color:var(--warm)} .rv.cold{color:var(--cold)} .rv.rain{color:var(--rain)} .rv.snow,.rv.xmas{color:var(--snow)}
+.rd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rr{font-size:11px;color:var(--muted);white-space:nowrap;text-align:right}
 
 /* dock */
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:color-mix(in oklch,var(--surface) 94%,transparent);

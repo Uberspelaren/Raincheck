@@ -25,6 +25,7 @@
     <symbol id="i-cloud" viewBox="0 0 48 48"><path d="M13 36h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 36z" fill="#b7c3ce" stroke="#7d8d9c" stroke-width="1.5"/></symbol>
     <symbol id="i-rain" viewBox="0 0 48 48"><path d="M13 30h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 30z" fill="#a9b6c3" stroke="#6f8090" stroke-width="1.5"/><g stroke="#3d7fd6" stroke-width="2.6" stroke-linecap="round"><path d="M17 35l-2 6M25 35l-2 6M33 35l-2 6"/></g></symbol>
     <symbol id="i-snow" viewBox="0 0 48 48"><path d="M13 29h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 29z" fill="#c4d0dc" stroke="#7d8d9c" stroke-width="1.5"/><g fill="#6c9bd0"><circle cx="16" cy="36" r="2.4"/><circle cx="24" cy="40" r="2.4"/><circle cx="32" cy="36" r="2.4"/><circle cx="20" cy="44" r="2"/><circle cx="29" cy="44" r="2"/></g></symbol>
+    <symbol id="i-rec" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4h9v4.5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 6H5a2.6 2.6 0 0 0 3 3.6M16.5 6H19a2.6 2.6 0 0 1-3 3.6M12 13v3.5M8.5 20h7M9.5 16.5h5V20h-5z"/></g></symbol>
     <symbol id="i-moon" viewBox="0 0 48 48"><path d="M30 8a16 16 0 1 0 10 26A13 13 0 0 1 30 8z" fill="#c8c2e8" stroke="#8a80c0" stroke-width="1.5"/></symbol>
   </defs>
 </svg>
@@ -34,7 +35,10 @@
     <button class="place" id="placeBtn" aria-label="Byt plats"><small id="region">Sverige</small><b id="placeName">Stockholm</b></button>
     <div class="when"><span class="rel" id="rel">Prognos</span><span class="span mono" id="span">–</span></div>
   </header>
-  <p class="status empty" id="status" role="status"><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+  <div class="subline">
+    <p class="status empty" id="status" role="status"><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+    <button class="recbtn" id="recBtn" type="button" aria-label="Rekord: varmaste, kallaste, snöigaste dagen…" title="Rekord"><svg aria-hidden="true"><use href="#i-rec"/></svg></button>
+  </div>
 
   <section class="days" id="days" aria-label="Tio dagar. Svep åt höger för att gå bakåt i tiden.">
     <div class="colhead" aria-hidden="true"><span>Dag</span><span></span><span>Max / min</span><span>Nederb.</span><span>Vind</span></div>
@@ -74,6 +78,18 @@
       <button class="q" data-theme="auto" role="radio">Auto</button><button class="q" data-theme="light" role="radio">Ljust</button><button class="q" data-theme="dark" role="radio">Mörkt</button>
     </div>
     <p class="note left">Väderdata från <a href="https://open-meteo.com/" rel="noopener noreferrer" target="_blank">Open-Meteo</a> (CC BY 4.0), reserv från <a href="https://api.met.no/" rel="noopener noreferrer" target="_blank">MET Norway</a>. Isuppskattningen är grov – kontrollera alltid isen på plats.</p>
+  </div>
+</section>
+
+<section class="sheet rec-sheet" id="recSheet" aria-hidden="true" aria-labelledby="rh">
+  <div class="sheet-in">
+    <div class="sheet-top">
+      <button class="back" id="recBack" aria-label="Stäng">‹</button><h1 class="dh" id="rh">Rekord</h1>
+    </div>
+    <p class="note left" id="recSub"></p>
+    <p class="status empty" id="recStatus" role="status"><span id="recStatusText"></span><button class="retry" id="recRetry" type="button" hidden>Försök igen</button></p>
+    <div class="recs" id="recs"></div>
+    <p class="note left">Topplistan bygger på dygnsvärden från ERA5 (Open-Meteo), en modell med rutor på ungefär 25 km. En väderstation kan ha mätt mer eller mindre. Den senaste veckan är inte med ännu. Tryck på en rad för att resa till dagen.</p>
   </div>
 </section>
 

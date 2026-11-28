@@ -1,15 +1,15 @@
 // Service worker: the app shell opens offline. Network first, so a deploy reaches the phone at once;
 // the cache is only the offline fallback. Weather API calls are not touched (the app caches those
 // in IndexedDB). Entries are cached one by one, so one failure cannot break the install.
-const CACHE = "raincheck-v4";
+const CACHE = "raincheck-v5";
 const NET_TIMEOUT_MS = 3000;
 const SLOW_MS = 30000; // after a timeout, serve cached files at once for a while
 let slowUntil = 0;
 const SHELL = [
   "./", "index.html", "css/app.css", "manifest.webmanifest", "places.json",
-  "js/main.js", "js/model.js", "js/net.js", "js/cache.js", "js/data.js",
+  "js/main.js", "js/model.js", "js/net.js", "js/cache.js", "js/data.js", "js/records.js",
   "js/providers/openmeteo.js", "js/providers/met.js", "js/providers/snapshot.js", "js/providers/smhi.js", "js/stations.js",
-  "js/ui/dom.js", "js/ui/list.js", "js/ui/sheet.js", "js/ui/ribbon.js", "js/ui/place.js",
+  "js/ui/dom.js", "js/ui/list.js", "js/ui/sheet.js", "js/ui/ribbon.js", "js/ui/place.js", "js/ui/records.js",
   "fonts/familjen-grotesk-latin.woff2", "fonts/ibm-plex-mono-400-latin.woff2", "fonts/ibm-plex-mono-500-latin.woff2",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
 ];

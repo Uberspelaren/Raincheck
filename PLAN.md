@@ -26,6 +26,13 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 - Below the table: "Is på sjön" (days in a row with daily mean below 0, plus a rough ice estimate h ≈ 2.4·√(freezing degree days) cm with the warning "Kontrollera alltid isen på plats"), snow depth ("Vit jul?" on julafton), and the difference from normal for the date.
 - The date ribbon stays visible and scrubs the open day; the quick chips hide.
 
+### Records ("Rekord", Henrik 2026-11-28)
+- Henrik: "en liten symbol då man kan se typ en topplista, varmaste/kallaste dagen. Snöigaste dagen regnigaste. Vitaste julen etc … man kan klicka och åka till det datumet … viktigt att dessa grejer ligger lite 'under' det man möter först."
+- A small, quiet trophy button at the right end of the status line (between the header and the list; the header itself is unchanged) opens a sheet over everything (like the place panel). Nothing else on the main screen changes.
+- Six compact lists, five entries each: Varmaste dagen (daily max), Kallaste dagen (daily min), Regnigaste dagen (rain), Snöigaste dagen (new snow), Vitaste julafton (snow depth on 24 Dec), Blåsigaste dagen (gusts). One entry per weather event: entries in a list are at least 7 days apart.
+- Rows are a little taller than the hourly table's: rank, value, date, "N år sedan". A tap closes the sheet, puts that day on top of the list and opens its day view.
+- Range: 1940 (ERA5's first year) to about a week ago, from the Open-Meteo archive (daily values; see *Data*). The sheet says which years it covers and that it is model data.
+
 ### Place
 - Default: ask for geolocation once; if refused or unavailable, use Stockholm. Search by name with the Open-Meteo geocoding API. Remember the last place and a few favourites in localStorage.
 
@@ -42,6 +49,7 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 | Place search | `geocoding-api.open-meteo.com/v1/search` | |
 | Snow depth, wind gusts, direction | both APIs (`snow_depth`, `wind_gusts_10m`, `wind_direction_10m`) | |
 | Measured values, Sweden (past days and "just nu") | SMHI metobs `opendata-download-metobs.smhi.se/api/version/1.0` | Nearest station within 30 km per parameter (daily max 20, min 19, precipitation 5, snow depth 8, mean 2; hourly temperature 1). "Just nu" from `latest-hour` of all stations (params 1, 4, 21, 3), only if < 2 h old. History per station: `latest-months` JSON (~4 months), older days from `corrected-archive` CSV. Station list: same-origin `data/smhi-stations.json`, rebuilt daily by the snapshot job. Outside Sweden, no station nearby or SMHI down: the Open-Meteo / ERA5 model values stay |
+| Records (top lists) | `archive-api.open-meteo.com/v1/archive`, daily `temperature_2m_max/min`, `rain_sum`, `snowfall_sum`, `snow_depth_max`, `wind_gusts_10m_max`, 1940 → today − 6 | Only when the records sheet is opened. Five-year requests (about 80 kB, under the 8 s timeout), newest first; each is reduced to short top lists and only those are stored. Finished five-year blocks are never fetched again; the open one is refreshed weekly. In all up to about 2 300 counted Open-Meteo calls once per place. A failure stops the run and keeps the years already fetched |
 | "Normal" for a date | mean of the same calendar day over the last 30 years from the archive, fetched once per place and cached | |
 
 No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28 for Open-Meteo and SMHI metobs). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.

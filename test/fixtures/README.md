@@ -8,6 +8,8 @@ Real responses, fetched once on 2026-11-28 around 15:00 Stockholm time (the smok
 - `met-compact.json` – MET Norway `locationforecast/2.0/compact`.
 - `openmeteo-429.json` – the body Open-Meteo sends with a 429.
 
+- `openmeteo-records-stockholm.json` – `/v1/archive` daily values for the records (`temperature_2m_max/min`, `rain_sum`, `snowfall_sum`, `snow_depth_max`, `wind_gusts_10m_max`, `wind_speed_unit=ms`), Stockholm 1940-01-01..2026-11-21, fetched 2026-11-28 and cut to 233 days: the top 12 of each category, every 24 Dec and every 1 Jul. Sliced per five-year request like the months.
+
 Built by hand in the same shape (Open-Meteo answered 429 by then):
 
 - `openmeteo-archive-2026-01.json` – January 2026, plausible synthetic values.
