@@ -10,16 +10,16 @@ import * as om from "./providers/openmeteo.js";
 import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
 import { StationLayer, overlayStation } from "./stations.js";
-import { chunksUntil, chunkStale, cleanRecords, recordsView } from "./records.js";
+import { chunksUntil, chunkStale, cleanRecords, recordsView, RECORDS_START_YEAR as RECORDS_FIRST_YEAR } from "./records.js";
 
 export const FORECAST_TTL_MS = 3600e3;
 export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
 const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
 const MAX_MONTHS_PER_CALL = 3;
 // Open-Meteo's free tier allows about 600 counted calls a minute and 5 000 an hour per IP; one five-year
-// records chunk counts about 130. Chunks go out at most every 20 s (~390 a minute) and at most 24 an hour
+// records chunk counts about 130. Chunks go out at most every 15 s (~520 a minute) and at most 24 an hour
 // (~3 100), which leaves room for the forecast, archive months and normals.
-export const RECORDS_PACE_MS = 20e3;
+export const RECORDS_PACE_MS = 15e3;
 export const RECORDS_CHUNKS_PER_HOUR = 24;
 export const RECORDS_RETRY_MS = 10 * 60e3; // after a failed records fetch, wait before asking again (the retry button skips it)
 
@@ -54,7 +54,6 @@ export class WeatherData {
     this.history = { text: null, busy: false };
     this.records = null;
     this._recInflight = null;
-    this._recStop = true;
     this._recFailedAt = 0;
     const tz = await this.safe(() => this.cache.getMeta(place.id, "tz"));
     if (!this.tz && tz && validTimeZone(tz.timezone)) this.tz = tz.timezone;
@@ -296,7 +295,6 @@ export class WeatherData {
    * ({ lists, fromYear, toYear, complete, busy, text, retry }); never rejects.
    */
   ensureRecords({ force = false } = {}) {
-    this._recStop = false;
     if (this._recInflight) return this._recInflight;
     const place = this.place;
     const run = async () => {
@@ -320,13 +318,12 @@ export class WeatherData {
         const text = missingText();
         return show({ busy: false, text, retry: !!text });
       }
-      show({ busy: true, text: "Hämtar rekord…" });
+      { const v = recordsView(stored, plan); show({ busy: true, text: v.chunksDone ? this.recordsProgressText(v) : "Hämtar rekord…" }); }
       for (let i = 0; i < todo.length; i++) {
         const c = todo[i];
         if (i > 0) {
           await new Promise((r) => setTimeout(r, this.recordsPaceMs));
-          if (this.place !== place) return;
-          if (this._recStop) return show({ busy: false, text: missingText(), retry: false }); // sheet closed: go on next time
+          if (this.place !== place) return; // a closed sheet does not stop the run: the next open shows the result
         }
         this._recSent = this._recSent.filter((t) => this.now() - t < 3600e3);
         if (this._recSent.length >= RECORDS_CHUNKS_PER_HOUR) {
@@ -341,7 +338,7 @@ export class WeatherData {
           await this.safe(() => this.cache.setMeta(place.id, "records", stored));
           if (this.place !== place) return;
           const v = recordsView(stored, plan);
-          show({ busy: !v.complete, text: v.complete ? null : `Hämtar rekord… klart ${v.fromYear}–${v.toYear}` });
+          show({ busy: !v.complete, text: v.complete ? null : this.recordsProgressText(v) });
         } catch (e) {
           this.log("records", e);
           if (this.place !== place) return;
@@ -362,8 +359,12 @@ export class WeatherData {
     this._recInflight = p;
     return p;
   }
-  /** The records sheet closed: finish the request in flight, send no more. */
-  stopRecords() { this._recStop = true; }
+  /** "Hämtar 1940–2004, ungefär 4 min kvar" while older years are on the way. */
+  recordsProgressText(v) {
+    const left = v.chunksAll - v.chunksDone;
+    const min = Math.max(1, Math.ceil((left * (this.recordsPaceMs + 2000)) / 60e3));
+    return v.fromYear ? `Hämtar ${RECORDS_FIRST_YEAR}–${v.fromYear - 1}, ungefär ${min} min kvar` : "Hämtar rekord…";
+  }
 
   /** Normal temperatures for the place, or null. Fetched once per place and kept. */
   async getNormals() {

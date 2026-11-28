@@ -173,6 +173,8 @@ body.detail .quick{display:none}
 .rcat .sub{margin:8px 0 5px;display:flex;justify-content:space-between;align-items:baseline}
 .rcat .sub small{font-weight:400;letter-spacing:0;text-transform:none;font-size:11px}
 .rec-sheet .status.empty{display:none}
+.rprog{height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.rprog i{display:block;height:100%;width:0;background:var(--past);transition:width .4s}
 .rcat .note{margin:0}
 .rlist{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .rlist li+li .rrow{border-top:1px solid color-mix(in oklch,var(--line) 60%,transparent)}

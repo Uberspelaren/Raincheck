@@ -207,28 +207,33 @@ test("ensureRecords: switching place mid-fetch drops the old answer and never ru
   assert.ok(views.every((v) => v === null || v.fromYear !== undefined));
 });
 
-test("ensureRecords: chunks are paced, capped per hour, and stop when the sheet closes", async () => {
-  const { data, calls, setNow } = await make({ pace: 20 });
+test("ensureRecords: chunks are paced, keep going in the background, tell what is left, and are capped per hour", async () => {
+  const { data, calls, setNow, events } = await make({ pace: 20 });
   const t0 = Date.now();
   const p = data.ensureRecords();
   await new Promise((r) => setTimeout(r, 50)); // about three chunks
-  data.stopRecords();
-  const v = await p;
   const sent = calls.filter(isRecords).length;
   assert.ok(sent >= 2 && sent <= 4, `paced: ${sent} chunks in ~50 ms at 20 ms each`);
-  assert.ok(Date.now() - t0 >= 20);
-  assert.equal(v.busy, false);
-  assert.equal(v.retry, false, "closing is not a failure");
-
-  // reopened: carries on with the missing chunks only, up to 24 an hour across places
+  assert.equal(data.records.busy, true);
+  assert.match(data.records.text, /^Hämtar 1940–20[01]4, ungefär 1 min kvar$/, "says which years are still coming");
+  assert.ok(data.records.chunksDone < data.records.chunksAll);
+  // closing the sheet does not stop it (Henrik closed it after a minute and saw only 2005 onwards)
+  const v = await p;
+  assert.ok(Date.now() - t0 >= 17 * 20);
+  assert.equal(v.complete, true);
+  assert.equal(v.fromYear, 1940);
+  assert.ok(events.filter((e) => e === "records").length >= 18);
+  calls.length = 0;
+  setNow(FIXTURE_NOW + 1000);
   data.recordsPaceMs = 0;
-  const v2 = await data.ensureRecords();
-  assert.equal(calls.filter(isRecords).length, 18);
-  assert.equal(v2.complete, true);
+  await data.ensureRecords();
+  assert.equal(calls.filter(isRecords).length, 0, "nothing left to fetch");
+
+  // another place in the same hour: 18 + 6 = 24 chunks, then the cap
   const other = { ...STOCKHOLM, id: "57.71,11.97", name: "Göteborg", lat: 57.71, lon: 11.97 };
   await data.setPlace(other);
   const v3 = await data.ensureRecords();
-  assert.equal(calls.filter(isRecords).length, 24, "the hourly cap holds across places");
+  assert.equal(calls.filter(isRecords).length, 6, "the hourly cap holds across places (18 + 6 = 24)");
   assert.match(v3.text, /hämtas om en stund/);
   setNow(FIXTURE_NOW + 3600e3 + 1);
   const v4 = await data.ensureRecords();
