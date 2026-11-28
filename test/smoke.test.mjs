@@ -55,6 +55,7 @@ async function newPage({ mode, colorScheme = "light", serviceWorkers = "block", 
   ctx ??= await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, locale: "sv-SE", timezoneId: "Europe/Stockholm", colorScheme, serviceWorkers });
   await routeData(ctx, mode);
   const page = await ctx.newPage();
+  await page.addInitScript(installVisibleRows);
   await page.clock.setFixedTime(new Date(now));
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -62,9 +63,19 @@ async function newPage({ mode, colorScheme = "light", serviceWorkers = "block", 
   page.on("console", (m) => { if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(m.text()); });
   return { ctx, page, errors };
 }
-const rowsWithTemps = (page) => page.$$eval(".row .tt b", (bs) => bs.filter((b) => /\d/.test(b.textContent)).length);
+// The list is virtual: the DOM holds a buffer of rows above and below; "visible" = inside the scroller's box.
+function installVisibleRows() { window.__visibleRows = function visibleRowsInPage() {
+  const box = document.getElementById("rows").getBoundingClientRect();
+  return [...document.querySelectorAll("#rows .row")]
+    .map((r) => ({ el: r, rc: r.getBoundingClientRect() }))
+    .filter(({ rc }) => rc.top >= box.top - 1 && rc.bottom <= box.bottom + 1)
+    .sort((a, b) => a.rc.top - b.rc.top)
+    .map(({ el, rc }) => ({ n: +el.dataset.n, text: el.textContent, top: rc.top, bottom: rc.bottom, temp: /\d/.test(el.querySelector(".tt b").textContent) }));
+}; }
+const visibleRows = (page) => page.evaluate(() => window.__visibleRows());
+const rowsWithTemps = async (page) => (await visibleRows(page)).filter((r) => r.temp).length;
 async function waitRows(page) {
-  await page.waitForFunction(() => [...document.querySelectorAll(".row .tt b")].filter((b) => /\d/.test(b.textContent)).length >= 10, null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__visibleRows().filter((r) => r.temp).length === 10, null, { timeout: 8000 });
 }
 async function swipe(page, fromX, toX, steps = 12) {
   const box = await page.locator("#days").boundingBox();
@@ -81,16 +92,15 @@ test("main screen: ten rows and the dock fit at 390x720 with no page scroll", { 
     const { ctx, page, errors } = await newPage({ colorScheme: scheme });
     await page.goto(srv.url);
     await waitRows(page);
-    const m = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll(".row")];
-      const dockTop = document.getElementById("dock").getBoundingClientRect().top;
-      return { n: rows.length, lastBottom: rows.at(-1).getBoundingClientRect().bottom, dockTop,
-        scrollH: document.scrollingElement.scrollHeight, innerH: innerHeight };
-    });
+    const rows = await visibleRows(page);
+    const m = await page.evaluate(() => ({ dockTop: document.getElementById("dock").getBoundingClientRect().top,
+      scrollH: document.scrollingElement.scrollHeight, innerH: innerHeight }));
+    m.n = rows.length; m.lastBottom = rows.at(-1).bottom;
     assert.equal(m.n, 10);
+    assert.equal(rows[0].n, dayNum("2026-11-28"), "today on top");
     assert.ok(m.lastBottom <= m.dockTop, `last row ${m.lastBottom} hidden under dock ${m.dockTop}`);
     assert.ok(m.scrollH <= m.innerH, `page scrolls: ${m.scrollH} > ${m.innerH}`);
-    await page.waitForFunction(() => document.getElementById("status").hidden, null, { timeout: 5000 }); // no notice once live data arrived
+    await page.waitForFunction(() => document.getElementById("status").classList.contains("empty"), null, { timeout: 5000 }); // no notice once live data arrived
     assert.match(await page.textContent("#rel"), /Prognos 10 dagar/);
     await page.screenshot({ path: path.join(OUT, `main-${scheme}.png`) });
     assert.deepEqual(errors, []);
@@ -118,13 +128,13 @@ test("swipes: short = 7 days, long right = previous julafton, long left = today"
 
   const jul = dayNum("2025-12-24");
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), jul, "long right swipe lands on julafton");
-  assert.equal(await page.getAttribute(".row >> nth=0", "data-n"), String(jul));
+  assert.equal((await visibleRows(page))[0].n, jul);
   assert.match(await page.textContent("#rel"), /Julafton/);
   await waitRows(page); // archive months come from fixtures
   await page.screenshot({ path: path.join(OUT, "julafton.png") });
 
-  // the ribbon: a scrub moves the ten days within a frame, no smooth scrolling
-  await page.evaluate(() => { document.getElementById("ribbon").scrollLeft += 7 * 30; });
+  // the ribbon: a scrub moves the ten days within a frame, no smooth scrolling (3 px per day)
+  await page.evaluate(() => { document.getElementById("ribbon").scrollLeft += 3 * 30; });
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), jul + 30);
   assert.equal(await page.$eval("#ribbon", (r) => getComputedStyle(r).scrollBehavior), "auto");
@@ -139,7 +149,7 @@ test("tap a day: sheet with all 24 hourly rows visible above the dock", { skip }
   const { ctx, page, errors } = await newPage();
   await page.goto(srv.url);
   await waitRows(page);
-  await page.locator(".row").nth(1).click();
+  await page.click(`.row[data-n="${dayNum("2026-11-29")}"]`);
   await page.waitForTimeout(400);
   const m = await page.evaluate(() => {
     const trs = [...document.querySelectorAll("#htb tr")];
@@ -159,7 +169,7 @@ test("tap a day: sheet with all 24 hourly rows visible above the dock", { skip }
   await page.click("#back");
   await page.keyboard.press("Shift+ArrowLeft");
   await waitRows(page);
-  await page.locator(".row").nth(0).click();
+  await page.click(`.row[data-n="${dayNum("2025-12-24")}"]`);
   await page.waitForFunction(() => document.getElementById("insights").textContent.includes("Vit jul?"));
   await page.waitForFunction(() => [...document.querySelectorAll("#htb tr")].filter((t) => /\d°/.test(t.textContent)).length === 24);
   await page.waitForTimeout(400); // sheet slide-in
@@ -203,8 +213,9 @@ test("nothing cached and nothing reachable: dashes and a Swedish notice, never a
   const { ctx, page } = await newPage({ mode: { all: "abort", snapshot: "fail" } });
   await page.goto(srv.url);
   await page.waitForFunction(() => /Ingen väderdata just nu/.test(document.getElementById("statusText").textContent));
-  assert.equal(await page.locator(".row").count(), 10);
-  assert.match(await page.textContent(".row >> nth=0"), /–/);
+  const rows = await visibleRows(page);
+  assert.equal(rows.length, 10);
+  assert.match(rows[0].text, /–/);
   await page.screenshot({ path: path.join(OUT, "fallback-none.png") });
   await ctx.close();
 });
@@ -221,7 +232,7 @@ test("stale cache renders before the network answers", { skip }, async () => {
   await waitRows(page);
   assert.ok(Date.now() - t0 < 3000, "rows came from the cache, not the slow network");
   assert.match(await page.textContent("#statusText"), /uppdaterar/);
-  await page.waitForFunction(() => document.getElementById("status").hidden, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.getElementById("status").classList.contains("empty"), null, { timeout: 15000 });
   await ctx.close();
 });
 
@@ -273,6 +284,7 @@ test("today rolls over at local midnight while the app stays open", { skip }, as
   const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block" });
   await routeData(ctx);
   const page = await ctx.newPage();
+  await page.addInitScript(installVisibleRows);
   await page.clock.install({ time: new Date("2026-11-28T22:59:00Z") }); // 23:59 in Stockholm
   await page.goto(srv.url);
   await waitRows(page);
@@ -280,7 +292,7 @@ test("today rolls over at local midnight while the app stays open", { skip }, as
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
   await page.clock.fastForward("02:00");
   await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
-  assert.match(await page.textContent(".row >> nth=0"), /Idag\s*29 nov/);
+  assert.match((await visibleRows(page))[0].text, /Idag\s*29 nov/);
   await ctx.close();
 });
 
@@ -313,5 +325,43 @@ test("IndexedDB: the app closes its connection when a newer version wants to upg
     setTimeout(() => resolve("timeout"), 3000);
   }));
   assert.equal(outcome, "upgraded");
+  await ctx.close();
+});
+
+test("vertical scroll is the fine adjustment: N rows = N days; header, ribbon and chips follow", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  const today = dayNum("2026-11-28");
+  const anchor = () => page.evaluate(() => window.__raincheck.anchor);
+  const rowH = await page.$eval("#rows", (r) => parseFloat(r.style.getPropertyValue("--row-h")));
+  // scroll up 5 rows (programmatic scrollTop, as a finger would leave it)
+  await page.$eval("#rows", (r, h) => { r.scrollTop -= 5 * h; }, rowH);
+  await page.waitForFunction((n) => window.__raincheck.anchor === n, today - 5, { timeout: 2000 });
+  assert.equal((await visibleRows(page))[0].n, today - 5);
+  assert.match(await page.textContent("#span"), /^23 nov/);
+  const ribbonDay = await page.$eval("#ribbon", (r) => Math.round(r.scrollLeft / 3));
+  assert.equal(ribbonDay, today - 5 - dayNum("1940-01-01"), "ribbon needle follows the list");
+  // the mouse wheel scrolls too, and snapping keeps a whole row on top
+  const box = await page.locator("#rows").boundingBox();
+  await page.mouse.move(box.x + 100, box.y + 100);
+  await page.mouse.wheel(0, -rowH * 3);
+  await page.waitForFunction((n) => window.__raincheck.anchor <= n, today - 7, { timeout: 2000 });
+  await page.waitForTimeout(400);
+  const a = await anchor();
+  const top = await page.$eval("#rows", (r) => r.scrollTop);
+  assert.ok(Math.abs(top / rowH - Math.round(top / rowH)) < 0.05, `snapped to a row: ${top} / ${rowH}`);
+  assert.equal((await visibleRows(page)).length, 10);
+  assert.equal((await visibleRows(page))[0].n, a);
+  // far back: the virtual list keeps the DOM small
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.waitForTimeout(100);
+  assert.equal(await anchor(), dayNum("2025-12-24"));
+  assert.ok(await page.$$eval("#rows .row", (r) => r.length) <= 51);
+  // a horizontal swipe still works after vertical scrolling (direction lock)
+  await swipe(page, 120, 200, 25);
+  assert.equal(await anchor(), dayNum("2025-12-17"));
+  await page.screenshot({ path: path.join(OUT, "scrolled.png") });
+  assert.deepEqual(errors, []);
   await ctx.close();
 });

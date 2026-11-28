@@ -113,6 +113,15 @@ export function shortStr(n, today, withYear) {
   const y = d.getUTCFullYear();
   return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}${withYear || y !== dt(today).getUTCFullYear() ? " " + y : ""}`;
 }
+/** "17 – 26 dec 2025", "28 nov – 7 dec", "24 dec 2025 – 2 jan 2026": the year once, only when not this year. */
+export function spanStr(a, b, today) {
+  const A = dt(a), B = dt(b), ty = dt(today).getUTCFullYear();
+  const yA = A.getUTCFullYear(), yB = B.getUTCFullYear();
+  const end = `${B.getUTCDate()} ${MON[B.getUTCMonth()]}${yB !== ty || yA !== yB ? " " + yB : ""}`;
+  if (yA !== yB) return `${A.getUTCDate()} ${MON[A.getUTCMonth()]} ${yA} – ${end}`;
+  if (A.getUTCMonth() === B.getUTCMonth()) return `${A.getUTCDate()} – ${end}`;
+  return `${A.getUTCDate()} ${MON[A.getUTCMonth()]} – ${end}`;
+}
 export function dayName(n, today) {
   if (n === today) return "Idag";
   if (n === today + 1) return "Imorgon";

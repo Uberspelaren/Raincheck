@@ -34,11 +34,11 @@
     <button class="place" id="placeBtn" aria-label="Byt plats"><small id="region">Sverige</small><b id="placeName">Stockholm</b></button>
     <div class="when"><span class="rel" id="rel">Prognos</span><span class="span mono" id="span">–</span></div>
   </header>
-  <p class="status" id="status" role="status" hidden><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+  <p class="status empty" id="status" role="status"><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
 
   <section class="days" id="days" aria-label="Tio dagar. Svep åt höger för att gå bakåt i tiden.">
     <div class="colhead" aria-hidden="true"><span>Dag</span><span></span><span>Max / min</span><span>Nederb.</span><span>Vind</span></div>
-    <div class="rows" id="rows"></div>
+    <div class="rows" id="rows" tabindex="-1"><div class="rows-in" id="rowsIn"></div></div>
     <div class="drag-tip" id="tip"></div>
     <div class="meter"><span id="meterBar"></span><i class="mark" id="meterMark"></i></div>
   </section>
