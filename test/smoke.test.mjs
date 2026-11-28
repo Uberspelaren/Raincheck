@@ -298,10 +298,42 @@ test("today rolls over at local midnight while the app stays open", { skip }, as
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
   await page.clock.fastForward("02:00");
   await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
-  // the list follows within a frame or two (the scroll handler runs on requestAnimationFrame)
-  try { await page.waitForFunction(() => /Idag\s*29 nov/.test(window.__visibleRows()[0]?.text || ""), null, { timeout: 3000 }); } catch { /* asserted below */ }
+  // refreshToday() scrolls in the same task that moves the anchor, so the row is right at once
   const top = await page.evaluate(() => ({ rows: window.__visibleRows().slice(0, 2).map((r) => r.text), anchor: window.__raincheck.anchor, st: document.getElementById("rows").scrollTop }));
   assert.match(top.rows[0], /Idag\s*29 nov/, JSON.stringify(top));
+  await ctx.close();
+});
+
+test("resumed the next morning: the top row is today and stays there", { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block" });
+  await routeData(ctx);
+  const page = await ctx.newPage();
+  await page.addInitScript(installVisibleRows);
+  await page.clock.install({ time: new Date("2026-11-28T20:00:00Z") }); // 21:00 in Stockholm
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(() => !!window.__raincheck);
+  assert.match((await visibleRows(page))[0].text, /Idag\s*28 nov/);
+  // the phone slept: the clock jumps to 08:00 without the minute timer having run, then the app becomes visible
+  await page.clock.setSystemTime(new Date("2026-11-29T07:00:00Z"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const tomorrow = dayNum("2026-11-29");
+  const top = () => page.evaluate(() => ({ text: window.__visibleRows()[0]?.text || "", anchor: window.__raincheck.anchor }));
+  let t = await top();
+  assert.match(t.text, /Idag\s*29 nov/, JSON.stringify(t));
+  assert.equal(t.anchor, tomorrow);
+  await page.clock.runFor(61e3); // the minute timer must not move it
+  await page.waitForTimeout(200);
+  t = await top();
+  assert.match(t.text, /Idag\s*29 nov/, JSON.stringify(t));
+  assert.equal(t.anchor, tomorrow);
+  // a small scroll snaps back to the same row and leaves the anchor on today
+  await page.mouse.move(195, 360);
+  await page.mouse.wheel(0, 8);
+  await page.waitForTimeout(600);
+  t = await top();
+  assert.match(t.text, /Idag\s*29 nov/, JSON.stringify(t));
+  assert.equal(t.anchor, tomorrow);
   await ctx.close();
 });
 

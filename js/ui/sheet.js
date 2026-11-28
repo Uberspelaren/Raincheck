@@ -76,7 +76,10 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
   let note;
   if (!ok) note = "Ingen data för dagen ännu.";
   else if (measured) {
-    const hrs = d.stn.hours ? `Timvärden: temperatur uppmätt vid ${d.stn.hours.name}, övrigt modell (${SRC[d.src] || "Open-Meteo"}).` : `Timvärden: modell (${SRC[d.src] || "Open-Meteo"}).`;
+    const model = d.src === "smhi" ? null : SRC[d.src] || "Open-Meteo"; // "smhi": no model day behind the station values
+    const hrs = d.stn.hours
+      ? `Timvärden: temperatur uppmätt vid ${d.stn.hours.name}, ${model ? `övrigt modell (${model})` : "övrigt saknas"}.`
+      : model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
     note = `${stationLine(d.stn)}. ${hrs}`;
   } else if (isPast) note = `Ingen station i närheten med data för dagen. Källa: modell, ${SRC[d.src] || "okänd"}.`;
   else note = `Källa: ${SRC[d.src] || "okänd"}${d.src === "met" ? " (byar saknas)" : ""}${nowObs ? `. Nu: SMHI ${nowObs.station.name}` : ""}`;

@@ -228,6 +228,128 @@ test("station list job: merges parameters, open end for active stations, keeps t
   for (const mode of ["500", "429", "timeout", "invalid", "network"]) {
     assert.equal(await runStations({ root: dir, net: net(mode), now: OBS_NOW, log: () => {}, force: true }), "kept");
   }
-  assert.equal(await runStations({ root: dir, net: net(), now: OBS_NOW, log: () => {}, force: true }), "unchanged");
-  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "data", "smhi-stations.json"), "utf8")), doc);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "data", "smhi-stations.json"), "utf8")), doc, "kept untouched");
+  // within 20 h of generatedAt nothing is fetched; after that the same stations only refresh the timestamp
+  const calls = [];
+  assert.equal(await runStations({ root: dir, net: net(null, calls), now: OBS_NOW + 19 * 3600e3, log: () => {} }), "fresh");
+  assert.equal(calls.length, 0);
+  const later = OBS_NOW + 21 * 3600e3;
+  assert.equal(await runStations({ root: dir, net: net(), now: later, log: () => {} }), "refreshed");
+  const after = JSON.parse(await readFile(path.join(dir, "data", "smhi-stations.json"), "utf8"));
+  assert.equal(after.generatedAt, new Date(later).toISOString());
+  assert.deepEqual(after.stations, doc.stations);
+  assert.equal(await runStations({ root: dir, net: net(), now: later + 3 * 3600e3, log: () => {} }), "fresh", "the next run skips");
+});
+
+/* ---------- review of PR #2: gaps, failure memory, next station, quality ---------- */
+async function layerWith({ fail = () => null, cache = new MemoryCache(), calls = [] } = {}) {
+  const clock = { now: FIXTURE_NOW };
+  const data = new WeatherData({ cache, net: createNet({ fetchImpl: mockFetch((u) => fail(u, clock), calls), timeoutMs: 30, retryDelayMs: 1 }), now: () => clock.now });
+  await data.setPlace(STOCKHOLM);
+  await data.refreshForecast();
+  return { data, calls, clock, cache };
+}
+
+test("days between the archive's end and today-100 come from latest-months", async () => {
+  const { data, calls } = await layerWith();
+  const gap = dayNum("2026-08-05"); // 115 days back: after the trimmed archive (ends 2026-07-31), before today-100
+  await data.ensureHistory(gap, gap);
+  assert.ok(calls.some((u) => u.includes("/parameter/20/station/98230/period/latest-months")));
+  assert.equal(typeof data.day(gap).tmax, "number");
+  assert.equal(data.day(gap).stn.tmax.name, "Stockholm-Observatoriekullen A");
+});
+
+test("an archive series is fetched again when a day after its last date is wanted and it is a day old", async () => {
+  const cache = new MemoryCache();
+  const k = (p) => `s:${p}:98230:archive:Europe/Stockholm`;
+  const seed = async (at) => { for (const p of [20, 19, 5, 8, 2]) await cache.setMeta("_smhi", k(p), { at, last: "2025-12-01", values: { "2025-12-01": 1 } }); };
+  // stored an hour ago: kept as is, no request
+  await seed(FIXTURE_NOW - 3600e3);
+  let s = await layerWith({ cache });
+  await s.data.ensureHistory(JUL, JUL);
+  assert.equal(s.calls.filter((u) => u.includes("/station/98230/period/corrected-archive")).length, 0);
+  assert.equal(s.data.day(JUL).stn, undefined);
+  // stored two days ago and it ends before julafton: fetched again
+  await seed(FIXTURE_NOW - 2 * 864e5);
+  s = await layerWith({ cache });
+  await s.data.ensureHistory(JUL, JUL);
+  assert.ok(s.calls.some((u) => u.includes("/parameter/20/station/98230/period/corrected-archive")));
+  assert.equal(s.data.day(JUL).tmax, -1.3);
+  const stored = await cache.getMeta("_smhi", k(20));
+  assert.ok(stored.last >= "2026-07-31", "the stored series remembers its last date");
+});
+
+for (const mode of ["500", "timeout", "invalid"]) {
+  test(`a failed series (${mode}) is not asked for again for 10 minutes`, async () => {
+    const { data, calls, clock } = await layerWith({ fail: (u) => (u.includes("/station/98230/") ? mode : null) });
+    const series = () => calls.filter((u) => u.includes("/station/98230/")).length;
+    // each failure stops that round; every series key is tried at most once (plus net.js's one retry)
+    for (let i = 0; i < 8; i++) await data.ensureHistory(JUL, JUL); // scrolling settles again and again
+    const first = series();
+    const keys = new Set(calls.filter((u) => u.includes("/station/98230/")));
+    assert.ok(first >= 1);
+    assert.ok(first <= keys.size * 2, `${first} calls for ${keys.size} series`);
+    for (let i = 0; i < 5; i++) await data.ensureHistory(JUL, JUL);
+    assert.equal(series(), first, "no refetch within 10 minutes");
+    clock.now += 11 * 60e3;
+    await data.ensureHistory(JUL, JUL);
+    assert.ok(series() > first, "asked again after 10 minutes");
+  });
+}
+
+test("a failed station list is not asked for again for 10 minutes", async () => {
+  const { data, calls, clock } = await layerWith({ fail: (u) => (u.includes("smhi-stations") ? "500" : null) });
+  const list = () => calls.filter((u) => u.includes("smhi-stations")).length;
+  await data.ensureHistory(JUL, JUL);
+  const first = list();
+  await data.ensureHistory(JUL, JUL);
+  await data.ensureHistory(JUL, JUL);
+  assert.equal(list(), first);
+  clock.now += 11 * 60e3;
+  await data.ensureHistory(JUL, JUL);
+  assert.ok(list() > first);
+});
+
+test("a 404 series is stored as empty and not asked for again in the next session", async () => {
+  const cache = new MemoryCache();
+  const a = await layerWith({ cache, fail: (u) => (u.includes("/parameter/8/station/98230/") ? "404" : null) });
+  await a.data.ensureHistory(JUL, JUL);
+  assert.equal(a.data.day(JUL).tmax, -1.3, "the other parameters still load");
+  const b = await layerWith({ cache, fail: (u) => (u.includes("/parameter/8/station/98230/") ? "404" : null) });
+  await b.data.ensureHistory(JUL, JUL);
+  assert.equal(b.calls.filter((u) => u.includes("/station/98230/")).length, 0);
+});
+
+test("nearest station has no value that day: the next one within 30 km is used", async () => {
+  const { StationLayer } = await import("../js/stations.js");
+  const n = dayNum("2026-11-20");
+  const doc = { schema: 1, stations: [
+    { id: "1", name: "Near", lat: STOCKHOLM.lat + 0.01, lon: STOCKHOLM.lon, p: { 20: [0, ACTIVE] } },
+    { id: "2", name: "Further", lat: STOCKHOLM.lat + 0.1, lon: STOCKHOLM.lon, p: { 20: [0, ACTIVE] } },
+    { id: "3", name: "Too far", lat: STOCKHOLM.lat + 0.5, lon: STOCKHOLM.lon, p: { 20: [0, ACTIVE] } },
+  ] };
+  const asked = [];
+  const providers = { ...smhi,
+    monthsSeries: async (_n, p, id) => { asked.push(id); return new Map(id === "2" ? [["2026-11-20", 4.5]] : [["2026-11-19", 9]]); },
+    archiveSeries: async () => new Map() };
+  const layer = new StationLayer({ net: { getJSON: async () => doc }, cache: new MemoryCache(), now: () => FIXTURE_NOW, providers });
+  layer.setPlace(STOCKHOLM, TZ);
+  assert.equal(await layer.ensure(n, n, n + 8), true);
+  const f = layer.dayFields(n, n + 8);
+  assert.equal(f.tmax, 4.5);
+  assert.equal(f.src.tmax.name, "Further");
+  assert.deepEqual(asked, ["1", "2"], "the station beyond 30 km is never asked");
+  // a day the nearest has keeps the nearest
+  await layer.ensure(n - 1, n - 1, n + 8);
+  assert.equal(layer.dayFields(n - 1, n + 8).src.tmax.name, "Near");
+});
+
+test("corrected archive: precipitation and snow depth need quality G; daily max/min/mean (aggregated) take Y", () => {
+  const head = "Från Datum Tid (UTC);Till Datum Tid (UTC);Representativt dygn;Nederbördsmängd;Kvalitet\n";
+  const t = head + "2025-12-23 06:00:01;2025-12-24 06:00:00;2025-12-24;3.1;Y\n2025-12-24 06:00:01;2025-12-25 06:00:00;2025-12-25;1.2;G\n";
+  const pr = smhi.parseArchiveCsv(t, smhi.P.pr, TZ);
+  assert.equal(pr.has("2025-12-24"), false, "suspect precipitation is dropped");
+  assert.equal(pr.get("2025-12-25"), 1.2);
+  assert.equal(smhi.parseArchiveCsv(t, smhi.P.tmax, TZ).get("2025-12-24"), 3.1);
+  assert.equal(overlayStation(undefined, JUL, { pr: 2, src: { pr: { name: "B", km: 3 } } }).src, "smhi", "no model day behind it");
 });

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Builds data/smhi-stations.json: every SMHI station with a period of record for the parameters the app
 // uses for past days. The app reads this small same-origin file instead of SMHI's parameter metadata
-// (0.7–1.7 MB per parameter). Rebuilt once a day by the snapshot workflow (written only when it changed); on failure the old
-// file stays and the script exits 0.
+// (0.7–1.7 MB per parameter). The snapshot workflow runs it every time; it does nothing while the file is less
+// than 20 h old, so the list is rebuilt about once a day whatever hour the runs start. On failure the old file
+// stays and the script exits 0.
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -50,13 +51,12 @@ export async function run({ root = ROOT, net = createNet({ timeoutMs: 30000, hea
     for (const p of HISTORY_PARAMS) meta[p] = await net.getJSON(`${SMHI}/parameter/${p}.json`);
     const doc = buildStationList(meta, now);
     // commit only real changes (the workflow runs this once a day)
-    if (old && JSON.stringify({ ...old, generatedAt: 0 }) === JSON.stringify({ ...doc, generatedAt: 0 })) {
-      log("smhi stations: unchanged"); return "unchanged";
-    }
+    // stations unchanged: still rewrite, so generatedAt says it was checked and the next run within 20 h skips
+    const same = old && JSON.stringify({ ...old, generatedAt: 0 }) === JSON.stringify({ ...doc, generatedAt: 0 });
     await writeFile(file + ".tmp", JSON.stringify(doc) + "\n");
     await rename(file + ".tmp", file);
-    log(`smhi stations: wrote ${doc.stations.length}`);
-    return "written";
+    log(same ? "smhi stations: unchanged, timestamp refreshed" : `smhi stations: wrote ${doc.stations.length}`);
+    return same ? "refreshed" : "written";
   } catch (e) {
     log(`smhi stations: kept the previous file (${e.kind || ""} ${e.message})`);
     return "kept";

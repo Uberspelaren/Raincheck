@@ -28,7 +28,13 @@ export function smhiValue(p, raw) {
     default: return null;
   }
 }
-const okQuality = (q) => q === "G" || q === "Y"; // G checked, Y suspect/aggregated; others dropped
+// G = checked and approved, Y = suspect or aggregated (latest data is not checked yet, so it is accepted there);
+// In the corrected archive, Y on a measured value means suspect, so precipitation and snow depth need G.
+// Daily mean/min/max are aggregated from the hourly series and are always Y there (every row, checked
+// 2026-11-28), so Y is accepted for those.
+const okQuality = (q) => q === "G" || q === "Y";
+const AGGREGATED = new Set([2, 19, 20]);
+const okArchiveQuality = (p, q) => q === "G" || (q === "Y" && AGGREGATED.has(p));
 
 /* ---------- station list (published with the site, rebuilt daily by the snapshot job) ---------- */
 export function readStationList(doc) {
@@ -51,17 +57,19 @@ export function readStationList(doc) {
   return out;
 }
 
-/** Nearest station within maxKm that reported parameter p on day n (by its period of record). */
-export function nearestStation(stations, place, p, n, maxKm = MAX_KM) {
-  let best = null;
+/** Stations within maxKm that reported parameter p on day n (by their period of record), nearest first. */
+export function stationsFor(stations, place, p, n, maxKm = MAX_KM) {
+  const out = [];
   for (const s of stations || []) {
     const r = s.p[p];
     if (!r || n < r[0] || n > r[1] + 1) continue;
     const km = haversineKm(place, s);
-    if (km <= maxKm && (!best || km < best.km)) best = { ...s, km };
+    if (km <= maxKm) out.push({ ...s, km });
   }
-  return best;
+  return out.sort((a, b) => a.km - b.km);
 }
+/** Nearest station within maxKm that reported parameter p on day n. */
+export const nearestStation = (stations, place, p, n, maxKm = MAX_KM) => stationsFor(stations, place, p, n, maxKm)[0] || null;
 
 /* ---------- "just nu": latest hour from every station ---------- */
 export function parseLatestHour(json, p) {
@@ -147,11 +155,11 @@ export function parseArchiveCsv(text, p, tz, fromIso = "1940-01-01") {
     const f = lines[i].split(";");
     if (daily) {
       // Från;Till;Representativt dygn;value;quality
-      if (f.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(f[2]) || f[2] < fromIso || !okQuality(f[4])) continue;
+      if (f.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(f[2]) || f[2] < fromIso || !okArchiveQuality(p, f[4])) continue;
       c.daily(f[2], f[3]);
     } else {
       // Datum;Tid (UTC);value;quality
-      if (f.length < 4 || !/^\d{4}-\d{2}-\d{2}$/.test(f[0]) || f[0] < fromIso || !okQuality(f[3])) continue;
+      if (f.length < 4 || !/^\d{4}-\d{2}-\d{2}$/.test(f[0]) || f[0] < fromIso || !okArchiveQuality(p, f[3])) continue;
       c.instant(Date.parse(`${f[0]}T${f[1]}Z`), f[2]);
     }
   }

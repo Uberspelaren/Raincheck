@@ -25,14 +25,19 @@ async function boot() {
   let today = data.today(), nav = makeNav(today), anchor = today, detail = null;
   const focusDay = () => (detail !== null ? detail : anchor);
 
+  /** The local date changed (midnight, or the app resumed the next day): move "today" and keep the list on the anchor. */
   function refreshToday() {
     const t = data.today();
-    if (t !== today) {
-      if (anchor === today) anchor = t;
-      today = t; nav = makeNav(today);
-      anchor = nav.clampA(anchor);
-      ribbon.layout(); list.layout();
-    }
+    if (t === today) return false;
+    if (anchor === today) anchor = t;
+    today = t; nav = makeNav(today);
+    anchor = nav.clampA(anchor);
+    ribbon.layout(); list.layout();
+    // the top row must follow the anchor, or the next scroll event would read yesterday back as the anchor
+    list.scrollTo(anchor);
+    ribbon.syncTo(focusDay());
+    renderHeader(); renderQuick();
+    return true;
   }
 
   /* ---------- render ---------- */
@@ -267,7 +272,7 @@ async function boot() {
   needData();
   if (firstRun) geolocateOnce((p) => switchPlace(p));
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshToday(); data.refreshForecast(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); } });
   // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
   setInterval(() => {
     const before = today;

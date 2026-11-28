@@ -70,14 +70,17 @@ Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429
 - **SMHI metobs** (measured values, Sweden): open data, CC BY 4.0, no key, CORS open. Calls the app makes:
   - *Just nu* (today's day view): 4 `latest-hour` requests (temperature, wind, gust, direction for all
     stations, ~230 stations each), at most once per 10 minutes, shared by all places.
-  - *Past days*: per parameter the nearest station within 30 km that reported it on that day; per
-    station and parameter one `latest-months` JSON (last ~4 months, refreshed after 6 h) and, for older
-    days, one `corrected-archive` CSV (daily parameters only, ~1–3 MB each, fetched once and kept forever
-    in IndexedDB). The hourly-temperature archive (~7 MB) is never fetched: older days show model hours.
+  - *Past days*: per parameter the nearest station within 30 km that reported it on that day (the next
+    one, up to three, when the nearest has no value that day); per station and parameter one
+    `latest-months` JSON for days up to ~140 days back (refreshed after 6 h) and, for days older than 100
+    days, one `corrected-archive` CSV (daily parameters only, ~1–3 MB each, kept in IndexedDB, fetched
+    again after 30 days or when a day after its last date is wanted). The hourly-temperature archive
+    (~7 MB) is never fetched: older days show model hours. A 404 is stored as an empty series.
   - *Station list*: a same-origin file, `data/smhi-stations.json` (~290 KB), cached 24 h. SMHI's own
-    parameter metadata is 0.7–1.7 MB per parameter, so the snapshot workflow rebuilds the file once a day
-    (03 UTC, or on a manual run) and commits it only when stations changed.
-  - The first failed SMHI request stops station fetching for that round; the model values stay on screen.
+    parameter metadata is 0.7–1.7 MB per parameter, so the snapshot workflow rebuilds the file when it is
+    older than 20 h (so about once a day, whatever hour the runs start).
+  - The first failed SMHI request stops station fetching for that round, and that series (or the station
+    list) is not asked for again for 10 minutes; the model values stay on screen.
 
 ### Setup once in GitHub
 

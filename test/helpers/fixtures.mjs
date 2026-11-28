@@ -93,6 +93,7 @@ export function mockFetch(mode = null, calls = []) {
 export function respond(mode, ok, signal) {
   switch (mode) {
     case "500": return new Response("upstream error", { status: 500 });
+    case "404": return new Response("not found", { status: 404 });
     case "429": return new Response(JSON.stringify(fixture("openmeteo-429.json")), { status: 429 });
     case "invalid": return new Response("{ this is not json", { status: 200 });
     case "network": throw new TypeError("Failed to fetch");
