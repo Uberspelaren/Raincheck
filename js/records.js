@@ -94,16 +94,7 @@ export function summarizeChunk(json, from, to) {
     if (any) { days++; last = last === null ? n : Math.max(last, n); }
   }
   const lists = {};
-  for (const c of CATS) {
-    const spaced = pickTop(cand[c.id], c, KEEP);
-    // near the chunk's edges, keep the best unspaced days too: a neighbour across the border may beat the day
-    // that suppressed them here, and the final spacing over all chunks must still be able to pick them
-    // (a suppressor can sit up to MIN_GAP_DAYS - 1 inside the edge and suppress as far again, hence 2·gap − 1)
-    const W = 2 * MIN_GAP_DAYS - 1;
-    const edge = cand[c.id].filter((e) => (e.n - from < W || to - e.n < W) && !spaced.includes(e));
-    edge.sort((a, b) => c.dir * (b.v - a.v));
-    lists[c.id] = [...spaced, ...edge.slice(0, EDGE_KEEP)];
-  }
+  for (const c of CATS) lists[c.id] = reduceCandidates(cand[c.id], c, from, to);
   return { lists, days, last };
 }
 
@@ -135,17 +126,30 @@ export function cleanRecords(obj) {
 export function chunkStale(stored, chunk, now) {
   if (!stored) return true;
   if (stored.complete) return false;
-  if (chunk.complete) return true; // the years ended since it was stored
+  if (chunk.complete) return now - stored.at > 864e5 || (stored.last ?? 0) < chunk.to - 10; // its years ended: one last top-up, then daily until its last days are in
   return now - stored.at > OPEN_CHUNK_TTL_MS && (stored.last ?? 0) < chunk.to;
 }
 
-/** Candidates of a stored block plus those of its newest days: best first, unspaced (the view spaces them). */
-export function mergeLists(a, b) {
+/**
+ * The candidates a block keeps for one category: the best KEEP spaced, plus the best unspaced days near the
+ * block's edges. A neighbour across the border may beat the day that suppressed them here, and the final
+ * spacing over all blocks must still be able to pick them. (A suppressor can sit up to MIN_GAP_DAYS − 1
+ * inside the edge and suppress as far again, hence 2·gap − 1.)
+ */
+export function reduceCandidates(cands, cat, from, to) {
+  const spaced = pickTop(cands, cat, KEEP);
+  const W = 2 * MIN_GAP_DAYS - 1;
+  const edge = cands.filter((e) => (e.n - from < W || to - e.n < W) && !spaced.includes(e));
+  edge.sort((a, b) => cat.dir * (b.v - a.v) || b.n - a.n);
+  return [...spaced, ...edge.slice(0, EDGE_KEEP)];
+}
+
+/** A stored block's candidates plus those of its newest days, reduced by the same rule as a fresh block. */
+export function mergeLists(a, b, from, to) {
   const out = {};
   for (const c of CATS) {
-    const all = [...(a?.[c.id] || []), ...(b?.[c.id] || [])];
-    const byDay = new Map(all.map((e) => [e.n, e])); // a day fetched again replaces the old value
-    out[c.id] = [...byDay.values()].sort((x, y) => c.dir * (y.v - x.v) || y.n - x.n).slice(0, KEEP + EDGE_KEEP);
+    const byDay = new Map([...(a?.[c.id] || []), ...(b?.[c.id] || [])].map((e) => [e.n, e])); // a day fetched again wins
+    out[c.id] = reduceCandidates([...byDay.values()], c, from, to);
   }
   return out;
 }
@@ -168,6 +172,8 @@ export function recordsView(stored, plan) {
     toYear: Number.isFinite(lastN) ? dt(lastN).getUTCFullYear() : null,
     through: Number.isFinite(lastN) ? lastN : null,
     complete: have.length === plan.length,
+    // older years still to come (not just the newest block): the sheet then says "än så länge"
+    olderMissing: have.length > 0 && plan.some((c) => !stored.chunks[c.key] && c.from < Math.min(...have.map((h) => h.from))),
   };
 }
 

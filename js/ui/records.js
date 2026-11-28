@@ -35,7 +35,7 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, 
     const v = getView(), place = getPlace();
     $("rh").textContent = `Rekord · ${place.name}`;
     $("recSub").textContent = v && v.fromYear
-      ? (v.complete
+      ? (!v.olderMissing
         ? `Dygnsvärden ${v.fromYear}–${v.toYear}, ERA5-modellen via Open-Meteo.`
         : `Än så länge ${v.fromYear}–${v.toYear} av 1940–${v.toYear}. ERA5-modellen via Open-Meteo.`)
       : "Dygnsvärden sedan 1940, ERA5-modellen via Open-Meteo.";
@@ -46,7 +46,7 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, 
     $("recRetry").hidden = !(v && v.retry);
     // how much of 1940–now is in: visible until the lists are complete
     const prog = $("recProg");
-    prog.hidden = !v || v.complete || !v.chunksAll;
+    prog.hidden = !v || !v.olderMissing;
     if (!prog.hidden) prog.firstElementChild.style.width = `${Math.round((100 * v.chunksDone) / v.chunksAll)}%`;
     const t = today();
     replace($("recs"), CATS.map((c) => renderCategory(c, v?.lists?.[c.id], { today: t, busy: !v || v.busy })));

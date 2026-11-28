@@ -16,14 +16,18 @@ export const FORECAST_TTL_MS = 3600e3;
 export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
 const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
 const MAX_MONTHS_PER_CALL = 3;
-// Open-Meteo's free tier allows about 600 counted calls a minute, 5 000 an hour and 10 000 a day per IP;
-// one five-year records chunk counts about 130. Records chunks go out at most every 20 s (~390 a minute),
-// 24 an hour (~3 100) and 36 a day (~4 700), counted across places and app restarts (the log is kept in
-// the cache). That leaves at least a third of each limit for the forecast, archive months and normals.
+// Open-Meteo's free tier allows about 600 counted calls a minute, 5 000 an hour and 10 000 a day per IP.
+// Heavy archive requests are logged in "units" of about 130 counted calls: a five-year records chunk is 1,
+// a 30-year normals request is 6. The log is kept in the cache (shared by restarts and tabs, re-read before
+// each chunk). A records chunk goes only when every logged request is at least RECORDS_PACE_MS × its units
+// old (~390 a minute; after normals, two minutes), and while the last hour holds under 24 units (~3 100)
+// and the last day under 36 (~4 700). Normals are logged but never held back. That leaves the forecast,
+// archive months and a normals request room inside every limit.
 export const RECORDS_PACE_MS = 20e3;
-export const RECORDS_CHUNKS_PER_HOUR = 24;
-export const RECORDS_CHUNKS_PER_DAY = 36;
-const SENT_KEY = ["*", "recordsSent"]; // not per place: the quota is per IP
+export const RECORDS_UNITS_PER_HOUR = 24;
+export const RECORDS_UNITS_PER_DAY = 36;
+export const NORMALS_UNITS = 6;
+const SENT_KEY = ["*", "archiveSent"]; // not per place: the quota is per IP
 export const RECORDS_RETRY_MS = 10 * 60e3; // after a failed records fetch, wait before asking again (the retry button skips it)
 
 export class WeatherData {
@@ -35,7 +39,7 @@ export class WeatherData {
     this.status = { layer: "init", text: null, at: 0 };
     this.history = { text: null, busy: false };
     this.recordsPaceMs = RECORDS_PACE_MS;
-    this._recSent = null; // times of records requests in the last day, loaded from the cache
+    this._recGen = 0;
     this.stations = new StationLayer({ net, cache, now, base, log, ...(providers.smhi ? { providers: providers.smhi } : {}) });
   }
 
@@ -57,6 +61,8 @@ export class WeatherData {
     this.history = { text: null, busy: false };
     this.records = null;
     this._recInflight = null;
+    this._recGen++; // an older run for any place stops at its next step
+    clearTimeout(this._recResume);
     this._recFailedAt = 0;
     const tz = await this.safe(() => this.cache.getMeta(place.id, "tz"));
     if (!this.tz && tz && validTimeZone(tz.timezone)) this.tz = tz.timezone;
@@ -300,20 +306,23 @@ export class WeatherData {
   ensureRecords({ force = false } = {}) {
     if (this._recInflight) return this._recInflight;
     const place = this.place;
+    const gen = ++this._recGen;
+    const alive = () => gen === this._recGen && this.place === place;
     const run = async () => {
       const stored = cleanRecords(await this.safe(() => this.cache.getMeta(place.id, "records"))) || { v: 1, chunks: {} };
-      if (this.place !== place) return;
+      if (!alive()) return;
       const plan = chunksUntil(this.today() - om.ARCHIVE_LAG_DAYS);
-      const show = (extra) => { if (this.place !== place) return; this.records = { ...recordsView(stored, plan), ...extra }; this.onChange("records"); };
+      const show = (extra) => { if (!alive()) return; this.records = { ...recordsView(stored, plan), ...extra }; this.onChange("records"); };
       /** What is missing, in words: newer years than the stored ones, or older ones. Null when nothing is. */
-      const missingText = () => {
+      const missingText = (what = "kunde inte hämtas just nu") => {
         const v = recordsView(stored, plan);
-        if (v.complete) return null; // only a refresh of the newest block failed; the lists stand
-        if (!v.chunksDone) return "Rekorden kunde inte hämtas just nu.";
-        const newest = Math.max(...plan.filter((c) => stored.chunks[c.key]).map((c) => c.from));
-        const newer = plan.some((c) => !stored.chunks[c.key] && c.from > newest);
-        return newer ? `Visar ${v.fromYear}–${v.toYear}. De senaste åren kunde inte hämtas just nu.`
-          : `Visar ${v.fromYear}–${v.toYear}. Äldre år kunde inte hämtas just nu.`;
+        if (v.complete) return null; // only a refresh of the newest block is due; the lists stand
+        if (!v.chunksDone) return `Rekorden ${what}.`;
+        return v.olderMissing ? `Visar ${v.fromYear}–${v.toYear}. Äldre år ${what}.` : `Visar ${v.fromYear}–${v.toYear}. De senaste åren ${what}.`;
+      };
+      const progress = () => {
+        const v = recordsView(stored, plan);
+        return v.olderMissing ? this.recordsProgressText(v) : v.chunksDone ? "Uppdaterar…" : "Hämtar rekord…";
       };
       const todo = plan.filter((c) => chunkStale(stored.chunks[c.key], c, this.now()));
       if (!todo.length) return show({ busy: false, text: null });
@@ -321,65 +330,109 @@ export class WeatherData {
         const text = missingText();
         return show({ busy: false, text, retry: !!text });
       }
-      { const v = recordsView(stored, plan); show({ busy: true, text: v.chunksDone ? this.recordsProgressText(v) : "Hämtar rekord…" }); }
-      for (let i = 0; i < todo.length; i++) {
-        const c = todo[i];
-        if (i > 0) {
-          await new Promise((r) => setTimeout(r, this.recordsPaceMs));
-          if (this.place !== place) return; // a closed sheet does not stop the run: the next open shows the result
+      show({ busy: !recordsView(stored, plan).complete, text: recordsView(stored, plan).complete ? null : progress() });
+      for (const c of todo) {
+        // a block already stored is only topped up with the days after its last one, never fetched whole again
+        const have = stored.chunks[c.key];
+        const from = have && Number.isFinite(have.last) ? have.last + 1 : c.from;
+        let r = { lists: {}, last: null, days: 0 };
+        if (from <= c.to) {
+          const wait = await this.archiveWait();
+          if (!alive()) return;
+          if (wait === Infinity || wait > 10 * 60e3) {
+            // the hour's or the day's share is used: come back when it frees up (or at the next start)
+            if (wait !== Infinity) this.resumeRecordsIn(wait, gen);
+            return show({ busy: false, text: missingText("hämtas senare"), retry: false });
+          }
+          if (wait > 0) {
+            const before = new Set((this._archiveLog || []).map((e) => e.join()));
+            await new Promise((res) => setTimeout(res, wait));
+            if (!alive()) return;
+            // another tab (or the normals) logged a request while this one waited: let the pace start over
+            if ((await this.archiveLog()).some((e) => !before.has(e.join()))) { if (alive()) this.resumeRecordsIn(this.recordsPaceMs, gen); return; }
+          }
+          if (!alive()) return;
+          await this.logArchive(1);
+          try {
+            r = await this.providers.om.recordsChunk(this.net, place, { ...c, from, partial: from !== c.from });
+          } catch (e) {
+            this.log("records", e);
+            if (!alive()) return;
+            this._recFailedAt = this.now();
+            const text = missingText();
+            return show({ busy: false, text, retry: !!text });
+          }
+          if (!alive()) return;
         }
-        if (!this._recSent) {
-          const s = await this.safe(() => this.cache.getMeta(...SENT_KEY));
-          this._recSent = Array.isArray(s) ? s.filter((t) => Number.isFinite(t)).slice(-200) : [];
-          if (this.place !== place) return;
-        }
-        const now = this.now();
-        this._recSent = this._recSent.filter((t) => t <= now && now - t < 864e5);
-        if (this._recSent.filter((t) => now - t < 3600e3).length >= RECORDS_CHUNKS_PER_HOUR || this._recSent.length >= RECORDS_CHUNKS_PER_DAY) {
-          const text = missingText();
-          return show({ busy: false, text: text && text.replace("kunde inte hämtas just nu", "hämtas om en stund"), retry: false });
-        }
-        this._recSent.push(now);
-        this.safe(() => this.cache.setMeta(...SENT_KEY, this._recSent));
-        try {
-          // a block already stored is only topped up with the days after its last one, never fetched whole again
-          const have = stored.chunks[c.key];
-          const from = have && Number.isFinite(have.last) ? have.last + 1 : c.from;
-          const r = from > c.to ? { lists: {}, last: null, days: 0 }
-            : await this.providers.om.recordsChunk(this.net, place, { ...c, from, partial: from !== c.from });
-          if (this.place !== place) return;
-          stored.chunks[c.key] = have
-            ? { lists: mergeLists(have.lists, r.lists), last: r.last ?? have.last, days: have.days + r.days, at: this.now(), complete: c.complete }
-            : { lists: r.lists, last: r.last, days: r.days, at: this.now(), complete: c.complete };
-          await this.safe(() => this.cache.setMeta(place.id, "records", stored));
-          if (this.place !== place) return;
-          const v = recordsView(stored, plan);
-          show({ busy: !v.complete, text: v.complete ? null : this.recordsProgressText(v) });
-        } catch (e) {
-          this.log("records", e);
-          if (this.place !== place) return;
-          this._recFailedAt = this.now();
-          const text = missingText();
-          return show({ busy: false, text, retry: !!text });
-        }
+        const last = r.last ?? have?.last ?? null;
+        // a finished block is complete only once its last days are in (ERA5 may lag a little at the border)
+        const complete = c.complete && last !== null && last >= c.to - 3;
+        stored.chunks[c.key] = have
+          ? { lists: mergeLists(have.lists, r.lists, c.from, c.to), last, days: have.days + r.days, at: this.now(), complete }
+          : { lists: r.lists, last, days: r.days, at: this.now(), complete };
+        await this.safe(() => this.cache.setMeta(place.id, "records", stored));
+        if (!alive()) return;
+        const v = recordsView(stored, plan);
+        show({ busy: !v.complete, text: v.complete ? null : progress() });
       }
       this._recFailedAt = 0;
       show({ busy: false, text: null });
     };
     const p = run().catch((e) => {
       this.log("records", e);
-      if (this.place !== place) return;
+      if (!alive()) return;
       this.records = { ...(this.records || { lists: {} }), busy: false, text: "Rekorden kunde inte hämtas just nu.", retry: true };
       this.onChange("records");
     }).finally(() => { if (this._recInflight === p) this._recInflight = null; }).then(() => (this.place === place ? this.records : null));
     this._recInflight = p;
     return p;
   }
+
+  /** Try the records again in `ms` if nothing else happened meanwhile (same place, no newer run). */
+  resumeRecordsIn(ms, gen) {
+    clearTimeout(this._recResume);
+    this._recResume = setTimeout(() => { if (gen === this._recGen && !this._recInflight) this.ensureRecords(); }, ms + 1000);
+    this._recResume?.unref?.(); // Node tests: do not hold the process open
+  }
+
+  /** The log of heavy archive requests, from the cache (shared by tabs and restarts), last day only. */
+  async archiveLog() {
+    const s = await this.safe(() => this.cache.getMeta(...SENT_KEY));
+    const now = this.now();
+    const fromCache = Array.isArray(s) ? s : [];
+    const all = [...fromCache, ...(this._archiveLog || [])]
+      .filter((e) => Array.isArray(e) && Number.isFinite(e[0]) && Number.isFinite(e[1]) && e[1] > 0 && e[1] <= 50)
+      .filter((e) => now - e[0] < 864e5 && e[0] - now < 864e5);
+    const seen = new Set();
+    this._archiveLog = all.filter((e) => { const k = e.join(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(-300);
+    return this._archiveLog;
+  }
+  /** ms until a records chunk may go: 0 now, Infinity when the day's share is used. */
+  async archiveWait() {
+    const log = await this.archiveLog();
+    const now = this.now();
+    const day = log.reduce((s, e) => s + e[1], 0);
+    if (day + 1 > RECORDS_UNITS_PER_DAY) {
+      const oldest = Math.min(...log.map((e) => e[0]));
+      return Math.max(0, oldest + 864e5 - now) || Infinity;
+    }
+    const hourLog = log.filter((e) => now - e[0] < 3600e3);
+    let t = now;
+    if (hourLog.reduce((s, e) => s + e[1], 0) + 1 > RECORDS_UNITS_PER_HOUR) t = Math.min(...hourLog.map((e) => e[0])) + 3600e3;
+    for (const e of log) t = Math.max(t, e[0] + this.recordsPaceMs * e[1]);
+    return Math.max(0, t - now);
+  }
+  async logArchive(units) {
+    const log = await this.archiveLog();
+    log.push([this.now(), units, Math.random().toString(36).slice(2, 10)]); // the id keeps two entries of one ms apart
+    await this.safe(() => this.cache.setMeta(...SENT_KEY, log));
+  }
+
   /** "Hämtar 1940–2004, ungefär 4 min kvar" while older years are on the way. */
   recordsProgressText(v) {
     const left = v.chunksAll - v.chunksDone;
     const min = Math.max(1, Math.ceil((left * (this.recordsPaceMs + 2000)) / 60e3));
-    return v.fromYear ? `Hämtar ${RECORDS_FIRST_YEAR}–${v.fromYear - 1}, ungefär ${min} min kvar` : "Hämtar rekord…";
+    return `Hämtar ${RECORDS_FIRST_YEAR}–${v.fromYear - 1}, ungefär ${min} min kvar`;
   }
 
   /** Normal temperatures for the place, or null. Fetched once per place and kept. */
@@ -393,6 +446,7 @@ export class WeatherData {
     let out = null;
     try { out = (await this.snapshot()).normals; } catch { /* no snapshot here */ }
     if (!out) {
+      await this.logArchive(NORMALS_UNITS); // never held back, but records wait for it
       try { out = await this.providers.om.normals30(this.net, place, this.today()); } catch (e) { this.log("normals", e); }
     }
     if (this.place !== place || !out) return null;

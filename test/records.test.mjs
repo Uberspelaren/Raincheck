@@ -80,7 +80,8 @@ test("chunkStale: complete chunks are never fetched again; the open one weekly",
   const [open, done] = chunksUntil(TODAY - 6);
   assert.equal(chunkStale(null, done, 0), true);
   assert.equal(chunkStale({ complete: true, at: 0 }, done, 1e13), false);
-  assert.equal(chunkStale({ complete: false, at: 0, last: open.to - 30 }, done, 1), true, "its years ended since");
+  assert.equal(chunkStale({ complete: false, at: 0, last: done.to - 30 }, done, 1), true, "its years ended since");
+  assert.equal(chunkStale({ complete: false, at: 0, last: done.to - 2 }, done, 1000), false, "its last days are in: wait a day");
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS - 1), false);
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS + 1), true);
 });
@@ -88,7 +89,8 @@ test("chunkStale: complete chunks are never fetched again; the open one weekly",
 async function make({ fail = () => null, cache = new MemoryCache(), now = FIXTURE_NOW, calls = [], pace = 0 } = {}) {
   const net = createNet({ fetchImpl: mockFetch(fail, calls), timeoutMs: 30, retryDelayMs: 1 });
   let t = now;
-  const data = new WeatherData({ cache, net, now: () => t });
+  const t0 = Date.now();
+  const data = new WeatherData({ cache, net, now: () => t + (Date.now() - t0) }); // the clock runs, so pacing can pass
   data.recordsPaceMs = pace;
   const events = [];
   data.onChange = (what) => events.push(what);
@@ -176,7 +178,7 @@ test("ensureRecords: the weekly top-up asks only for the days after the stored o
   const v = await data.ensureRecords();
   const rc = calls.filter(isRecords);
   assert.equal(rc.length, 1);
-  assert.match(rc[0], /start_date=2026-07-02&end_date=2026-11-30/, "from the day after the stored last day (the fixture ends 2026-07-01)");
+  assert.match(rc[0], /start_date=2026-11-22&end_date=2026-11-30/, "from the day after the stored last day (2026-11-21)");
   assert.equal(v.complete, true);
   assert.equal(v.lists.warm[0].n, dayNum("1975-08-08"), "older lists kept");
   assert.ok(v.lists.warm.some((e) => e.n === dayNum("2022-07-21")));
@@ -248,11 +250,11 @@ test("ensureRecords: chunks are paced, keep going in the background, tell what i
   await data.setPlace(other);
   const v3 = await data.ensureRecords();
   assert.equal(calls.filter(isRecords).length, 6, "the hourly cap holds across places (18 + 6 = 24)");
-  assert.match(v3.text, /hämtas om en stund/);
+  assert.match(v3.text, /hämtas senare/);
   // an app restart does not reset the count: the log is in the cache
   const again = await make({ cache: data.cache, now: FIXTURE_NOW + 2000 });
   await again.data.setPlace(other);
-  assert.match((await again.data.ensureRecords()).text, /hämtas om en stund/);
+  assert.match((await again.data.ensureRecords()).text, /hämtas senare/);
   assert.equal(again.calls.filter(isRecords).length, 0);
   setNow(FIXTURE_NOW + 3600e3 + 1);
   const v4 = await data.ensureRecords();
@@ -264,7 +266,7 @@ test("ensureRecords: chunks are paced, keep going in the background, tell what i
   setNow(FIXTURE_NOW + 3 * 3600e3);
   const v5 = await data.ensureRecords();
   assert.equal(calls.filter(isRecords).length, 0, "the daily cap holds");
-  assert.match(v5.text, /hämtas om en stund/);
+  assert.match(v5.text, /hämtas senare/);
   setNow(FIXTURE_NOW + 864e5 + 1);
   assert.equal((await data.ensureRecords()).complete, true, "the next day it carries on");
 });
@@ -297,4 +299,37 @@ test("recordsView: nothing stored -> empty lists, no years", () => {
   assert.equal(v.fromYear, null);
   assert.equal(v.chunksDone, 0);
   assert.ok(CATS.every((c) => Array.isArray(v.lists[c.id]) && !v.lists[c.id].length));
+});
+
+test("pacing holds across runs: a restart or place switch does not send its first chunk at once", async () => {
+  const cache = new MemoryCache();
+  const a = await make({ cache, pace: 200 });
+  const pa = a.data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 20)); // first chunk sent
+  assert.equal(a.calls.filter(isRecords).length, 1);
+  // a second tab / a restart with the same cache: its first chunk waits for the pace too
+  const b = await make({ cache, pace: 200 });
+  const other = { ...STOCKHOLM, id: "57.71,11.97", name: "Göteborg", lat: 57.71, lon: 11.97 };
+  await b.data.setPlace(other);
+  b.data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(b.calls.filter(isRecords).length, 0, "waits for the pace after the other tab's chunk");
+  await a.data.setPlace(other); await b.data.setPlace(STOCKHOLM); // stop both runs
+  await pa;
+});
+
+test("a 30-year normals request is logged and makes the records wait for it", async () => {
+  const cache = new MemoryCache();
+  const { data, calls } = await make({ cache, pace: 30 });
+  await cache.setMeta(STOCKHOLM.id, "normals", null);
+  data._snap = Promise.reject(new Error("no snapshot")); data._snap.catch(() => {});
+  await data.getNormals();
+  const log = await cache.getMeta("*", "archiveSent");
+  assert.equal(log.length, 1);
+  assert.equal(log[0][1], 6);
+  const p = data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(calls.filter(isRecords).length, 0, "6 units × 30 ms = 180 ms before the first chunk");
+  await data.setPlace({ ...STOCKHOLM, id: "x", name: "x" });
+  await p;
 });
