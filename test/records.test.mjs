@@ -81,7 +81,9 @@ test("chunkStale: complete chunks are never fetched again; the open one weekly",
   assert.equal(chunkStale(null, done, 0), true);
   assert.equal(chunkStale({ complete: true, at: 0 }, done, 1e13), false);
   assert.equal(chunkStale({ complete: false, at: 0, last: done.to - 30 }, done, 1), true, "its years ended since");
-  assert.equal(chunkStale({ complete: false, at: 0, last: done.to - 2 }, done, 1000), false, "its last days are in: wait a day");
+  const after = (done.to + 2) * 864e5;
+  assert.equal(chunkStale({ complete: false, at: after, last: done.to - 20 }, done, after + 1000), false, "topped up after its end: wait a day");
+  assert.equal(chunkStale({ complete: false, at: after, last: done.to - 20 }, done, after + 864e5 + 1), true);
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS - 1), false);
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS + 1), true);
 });

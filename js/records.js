@@ -126,7 +126,8 @@ export function cleanRecords(obj) {
 export function chunkStale(stored, chunk, now) {
   if (!stored) return true;
   if (stored.complete) return false;
-  if (chunk.complete) return now - stored.at > 864e5 || (stored.last ?? 0) < chunk.to - 10; // its years ended: one last top-up, then daily until its last days are in
+  // its years ended: one top-up right away (stored before the end), then at most daily until its last days are in
+  if (chunk.complete) return stored.at < (chunk.to + 1) * 864e5 || now - stored.at > 864e5;
   return now - stored.at > OPEN_CHUNK_TTL_MS && (stored.last ?? 0) < chunk.to;
 }
 
