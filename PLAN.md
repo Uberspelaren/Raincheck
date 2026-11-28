@@ -1,0 +1,79 @@
+# Raincheck: build plan
+
+A weather app whose main feature is fast time travel: the normal 10-day forecast, and with one swipe the same view for last week or last Christmas. Built as a static site on GitHub Pages that runs itself with no server.
+
+The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Open it in a browser; it runs on made-up data. The real app must look and behave like it.
+
+## What the app does
+
+### Main screen (fits one phone screen, no scrolling)
+- Place name on top, with the date span of the ten days shown and a relative label ("Prognos 10 dagar", "för 11 månader sedan").
+- Ten slim day rows: weekday (Idag / Imorgon / Mån…), date, weather icon, max and min temperature with a small colour bar, precipitation in mm, wind in m/s.
+- Rows for past days (measured) have a purple left edge and tint; today has an accent edge. Holiday rows (julafton, nyårsafton, midsommarafton, valborg) get a purple dot and the name appears in the header.
+- **Swipe on the list**: finger to the right goes back in time. Short swipe = 7 days. Long swipe (past 42 % of the width, or a fast fling) = previous julafton. Finger to the left goes forward: short = 7 days, long = back to today. A label follows the finger and says where release will land; a thin meter shows the threshold.
+- Keyboard: ←/→ one week, Shift+←/→ the big jump.
+
+### Date ribbon (docked at the bottom, always visible)
+- Only dates: day ticks, the day number on Mondays, month names, a marker for today, dots for holidays. No weather data in it. No rectangle.
+- A centre needle marks the first of the ten days. Dragging or flinging the ribbon updates the list live. It must feel instant: no smooth-scroll animations on programmatic moves, one render per animation frame.
+- Quick chips below: Nu, Förra veckan, Förra julen, Midsommar, Ett år sedan.
+
+### Day view (tap a row)
+- A sheet over the list: back button, the date as title, prev/next day arrows.
+- One summary line: Idag/Uppmätt/Prognos badge, condition, max/min, total precipitation, relative date.
+- **A dense hourly table like yr.no, all 24 hours visible without scrolling on a normal phone**: Tid, Väder (icon), Temp. (red above 0, blue at or below 0), Nedb. mm (blank when 0), Vind (byar) m/s with a direction arrow.
+- Below the table: "Is på sjön" (days in a row with daily mean below 0, plus a rough ice estimate h ≈ 2.4·√(freezing degree days) cm with the warning "Kontrollera alltid isen på plats"), snow depth ("Vit jul?" on julafton), and the difference from normal for the date.
+- The date ribbon stays visible and scrubs the open day; the quick chips hide.
+
+### Place
+- Default: ask for geolocation once; if refused or unavailable, use Stockholm. Search by name with the Open-Meteo geocoding API. Remember the last place and a few favourites in localStorage.
+
+### Language and look
+- Swedish UI text. Fonts, colours, light/dark themes and layout as in the mockup.
+- Mobile first (390 × ~700 px must fit the ten rows and the dock), works on desktop.
+
+## Data
+
+| Need | Primary source | Notes |
+|---|---|---|
+| Forecast, today and next 10 days, hourly + daily | `api.open-meteo.com/v1/forecast` | `past_days=92` also gives the last three months of recent history in the same call |
+| History older than ~3 months | `archive-api.open-meteo.com/v1/archive` | ERA5-based, about 5 days behind; fetch by month, lazily, as the user travels |
+| Place search | `geocoding-api.open-meteo.com/v1/search` | |
+| Snow depth, wind gusts, direction | both APIs (`snow_depth`, `wind_gusts_10m`, `wind_direction_10m`) | |
+| "Normal" for a date | mean of the same calendar day over the last 30 years from the archive, fetched once per place and cached | |
+
+No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.
+
+## Resilience: the app keeps working when a source fails (Henrik's requirement)
+
+The app must never show an empty screen or a raw error because a data source is down, slow, rate-limited (429) or returns bad data. In order:
+
+1. **Local cache first (IndexedDB).** Every fetched day is stored per place. Past days never change, so measured history is kept forever and never fetched twice. The forecast is cached with a timestamp and refreshed when older than 1 hour. The screen renders from cache immediately, then updates when fresh data arrives (stale-while-revalidate).
+2. **Second forecast source: MET Norway** (`api.met.no/weatherapi/locationforecast/2.0/compact`, CORS open, checked 2026-11-28). Used when Open-Meteo forecast fails. Map its symbols, temperature, precipitation and wind to the same internal model. Their terms ask for an identifying User-Agent, which a browser cannot set; keep usage low (cache, fallback only) and note it in the README.
+3. **Snapshot published with the site.** A scheduled GitHub Action (every 3 hours) fetches forecast and recent history for the places in `places.json` (Henrik's places, Stockholm by default) and commits `data/snapshots/<place>.json` with the last 13 months daily and the next 10 days hourly. The app reads it when both live sources fail. This is also how the app "collects data itself". The Action must not fail the deploy when a source is down; it keeps the previous snapshot.
+4. **History fallback: SMHI open data** (`opendata-download-metobs.smhi.se`), daily temperature and precipitation from the nearest station, Sweden only. Optional, after 1–3 work; skip if CORS is not open.
+5. **Degraded states in the UI**, in Swedish, never blocking: a small line such as "Visar sparad data från 14:20" or "Prognos från MET Norway", rows without data shown as "–" rather than missing, a retry when back online. The service worker caches the app shell so the app opens offline.
+6. **Timeouts**: every fetch has a timeout (8 s) and at most one retry with backoff; a 429 is never retried in a loop.
+
+Tests must cover each failure (500, 429, timeout, invalid JSON, network error) for each provider, and show that the screen still renders from the next layer.
+
+## Architecture
+
+- Plain HTML, CSS and JavaScript modules. No framework, no build step, no runtime dependencies. Dev-only: Node's built-in test runner and Playwright for one smoke test.
+- `index.html`, `css/app.css`, `js/main.js` (wiring), `js/model.js` (pure: dates, landmarks, insights, ice, normals; no DOM, no fetch), `js/providers/*.js` (one per source, each returns the same internal shape), `js/data.js` (the fallback chain and cache), `js/cache.js` (IndexedDB), `js/ui/*.js` (list, ribbon, day sheet), `sw.js`, `manifest.webmanifest`.
+- `.github/workflows/pages.yml`: deploy to GitHub Pages on push to `main`.
+- `.github/workflows/snapshot.yml`: the scheduled snapshot job.
+- `test/`: unit tests for `model.js` and the fallback chain with mocked `fetch`; Playwright smoke test against fixtures with no network, at 390 × 720.
+
+## Security baseline (checked by the reviewer)
+
+- A strict Content-Security-Policy meta tag: scripts and styles from self (and Google Fonts if used), `connect-src` limited to the data hosts above.
+- Never put text from an API or from the user into `innerHTML` unescaped (place names come from geocoding). Prefer `textContent`.
+- No secrets anywhere; none are needed.
+- GitHub Actions: minimal `permissions`, third-party actions pinned to a commit SHA, no `pull_request_target`, the snapshot job validates the JSON it commits.
+- Validate and clamp all API numbers before rendering; treat API responses as untrusted.
+
+## Way of working
+
+- A builder agent implements on a branch and opens a pull request. A reviewer agent reviews it with the Cloudflare security-audit skill in `.claude/skills/security-audit` (guidance mode, not the full audit workflow) plus `REVIEW.md`. The builder fixes, the reviewer re-checks, then Henrik merges.
+- Keep `PLAN.md` the source of truth; record decisions in `DECISIONS.md`.

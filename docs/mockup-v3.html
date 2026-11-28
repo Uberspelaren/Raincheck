@@ -1,0 +1,506 @@
+<title>Tidväder</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one screen. Place on top, ten slim day rows that always fit, a date-only time ribbon docked at the bottom. A day opens as a sheet over the list. */
+:root{
+  --bg:#eef1f4; --surface:#ffffff; --ink:#14202b; --muted:#5d6b78; --line:#dde3e9;
+  --accent:#1f5fd1; --past:#6a4fb5; --warm:#d9622b; --cold:#2c74d9; --snow:#7fa6c9; --rain:#2f7fd8;
+  --chip:#e3e8ee;
+  --f-display:"Familjen Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --f-mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --r:20px; --dock-h:128px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0c1117; --surface:#151d26; --ink:#e7edf3; --muted:#8a99a8; --line:#243040;
+  --accent:#6ea2ff; --past:#a991ff; --warm:#ff8a52; --cold:#6aa6ff; --snow:#9cc0e0; --rain:#5ea6ff; --chip:#1f2a36; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0c1117; --surface:#151d26; --ink:#e7edf3; --muted:#8a99a8; --line:#243040;
+  --accent:#6ea2ff; --past:#a991ff; --warm:#ff8a52; --cold:#6aa6ff; --snow:#9cc0e0; --rain:#5ea6ff; --chip:#1f2a36; color-scheme:dark}
+
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-display);font-size:15px;line-height:1.35;overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  -webkit-tap-highlight-color:transparent}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+
+.app{max-width:460px;margin:0 auto;height:100%;display:flex;flex-direction:column;gap:10px;padding-block:10px calc(var(--dock-h) + 10px);box-sizing:border-box}
+
+/* top */
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex:0 0 auto}
+.place b{font-size:24px;font-weight:600;letter-spacing:-.015em;display:block;line-height:1.1}
+.place small{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.when{text-align:right}
+.when .rel{font-size:13px;color:var(--muted);display:block}
+.when .span{font-size:15px;font-weight:600}
+
+/* ten days */
+.days{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r);overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.rows{flex:1;display:flex;flex-direction:column;transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s}
+.row{flex:1 1 0;min-height:40px;width:100%;display:grid;grid-template-columns:58px 28px minmax(0,1fr) 54px 46px;align-items:center;gap:6px;
+  padding:0 14px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;position:relative}
+.row:first-child{border-top:0}
+.row:active{background:var(--chip)}
+.row.past{background:color-mix(in oklch,var(--past) 6%,var(--surface))}
+.row.past::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:color-mix(in oklch,var(--past) 55%,transparent)}
+.row.today{background:color-mix(in oklch,var(--accent) 8%,var(--surface))}
+.row.today::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.row.lm .dd b::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--past);margin-left:5px;vertical-align:middle}
+.row.lm{background:color-mix(in oklch,var(--past) 13%,var(--surface))}
+.dd{display:flex;flex-direction:column;line-height:1.1;min-width:0}
+.dd b{font-size:16px;font-weight:600}
+.row.today .dd b{color:var(--accent)}
+.dd small{font-family:var(--f-mono);font-size:11px;color:var(--muted);white-space:nowrap}
+.row svg{width:28px;height:28px}
+.tt{min-width:0;overflow:hidden;display:flex;align-items:baseline;gap:6px;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.tt b{font-size:18px;font-weight:500;min-width:3ch;text-align:right}
+.tt span{font-size:13px;color:var(--muted);min-width:3ch;text-align:right}
+.tt i{flex:1;height:4px;border-radius:2px;align-self:center;max-width:70px;min-width:18px;opacity:.85}
+.pr,.wd{font-family:var(--f-mono);font-size:12px;text-align:right;color:var(--muted);white-space:nowrap}
+.pr.wet{color:var(--rain);font-weight:500}
+.pr.snowy{color:var(--snow);font-weight:500}
+.colhead{display:grid;grid-template-columns:58px 28px minmax(0,1fr) 54px 46px;gap:6px;padding:6px 14px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);flex:0 0 auto}
+.colhead span:nth-child(4),.colhead span:nth-child(5){text-align:right}
+
+.drag-tip{position:absolute;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%) scale(.9);opacity:0;pointer-events:none;
+  background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:99px;font-weight:600;font-size:15px;
+  display:flex;gap:8px;align-items:center;white-space:nowrap;transition:opacity .12s, transform .15s;box-shadow:0 6px 24px rgb(0 0 0 / .18)}
+.drag-tip.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.drag-tip.big-jump{background:var(--past);color:#fff;transform:translate(-50%,-50%) scale(1.1)}
+.drag-tip small{font-weight:400;opacity:.75;font-size:12px}
+.meter{position:absolute;z-index:2;left:0;right:0;bottom:0;height:3px}
+.meter span{position:absolute;top:0;bottom:0;background:var(--ink);opacity:.45;border-radius:3px}
+.meter .mark{position:absolute;top:-4px;width:2px;height:10px;background:var(--past);display:none}
+
+/* detail sheet */
+.sheet{position:fixed;inset:0;z-index:15;background:var(--bg);overflow-y:auto;transform:translateY(100%);transition:transform .26s cubic-bezier(.2,.8,.2,1);
+  padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(var(--dock-h) + 20px) max(16px,env(safe-area-inset-left,0px))}
+.sheet.open{transform:none}
+.sheet-in{max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.sheet-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.back{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:7px 14px 7px 10px;font-size:14px;font-weight:500;cursor:pointer}
+.steps{display:flex;gap:6px}
+.steps button{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-size:16px}
+.hero{position:relative;border-radius:var(--r);overflow:hidden;
+  background:color-mix(in oklch,var(--temp,#5b8de0) 24%,var(--surface));border:1px solid color-mix(in oklch,var(--temp,#5b8de0) 30%,var(--line))}
+.hero.past::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+  background:repeating-linear-gradient(135deg,transparent 0 9px,color-mix(in oklch,var(--past) 14%,transparent) 9px 10px)}
+.hero-in{position:relative;z-index:1;padding:16px 18px;display:grid;grid-template-columns:1fr auto;gap:4px 12px}
+.badge{grid-column:1/-1;justify-self:start;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+  padding:4px 9px;border-radius:99px;background:var(--surface);color:var(--muted);display:inline-flex;gap:6px;align-items:center}
+.badge i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.badge.now{color:var(--accent)} .badge.hist{color:var(--past)} .badge.fc{color:var(--warm)}
+.dtitle{grid-column:1/-1;font-size:20px;font-weight:600;margin-top:6px}
+.big{font-size:80px;font-weight:500;line-height:.95;letter-spacing:-.05em}
+.big sup{font-size:34px;vertical-align:top;position:relative;top:8px;letter-spacing:0}
+.icon{width:76px;height:76px;align-self:center}
+.cond{font-size:17px;font-weight:500;grid-column:1/-1}
+.hl{grid-column:1/-1;color:var(--muted);font-size:14px;display:flex;gap:14px;flex-wrap:wrap}
+.hl b{color:var(--ink);font-weight:600}
+.insights{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ins{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.ins.wide{grid-column:1/-1}
+.ins .k{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.ins .v{font-size:19px;font-weight:600;letter-spacing:-.01em}
+.ins .s{font-size:13px;color:var(--muted)}
+.ins.alert{border-color:color-mix(in oklch,var(--cold) 55%,var(--line));background:color-mix(in oklch,var(--cold) 9%,var(--surface))}
+.ins.alert .v{color:var(--cold)}
+.ins.yes .v{color:var(--snow)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 8px 6px}
+.card h2{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:0 8px 6px;display:flex;justify-content:space-between}
+.card h2 span{text-transform:none;letter-spacing:0;font-weight:400}
+.hours{display:flex;gap:4px;overflow-x:auto;padding:2px 4px 6px;scrollbar-width:none}
+.hours::-webkit-scrollbar{display:none}
+.hr{flex:0 0 46px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;border-radius:12px}
+.hr.cur{background:var(--chip)}
+.hr small{font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.hr svg{width:24px;height:24px}
+.hr b{font-weight:600;font-family:var(--f-mono);font-size:14px}
+.sheet-in{gap:8px}
+.sheet .back{padding:6px 12px;font-size:16px}
+.dh{flex:1;margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsum{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.dsum b{color:var(--ink);font-weight:600}
+.dsum .badge{padding:3px 8px;font-size:10px;background:var(--chip)}
+.ht{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-variant-numeric:tabular-nums}
+.ht th{font-size:10px;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+.ht th:nth-child(3),.ht th:nth-child(4),.ht th:nth-child(5){text-align:right}
+.ht td{height:21px;padding:0 8px;border-top:1px solid color-mix(in oklch,var(--line) 60%,transparent);font-family:var(--f-mono);font-size:13px;white-space:nowrap}
+.ht tr:first-child td{border-top:0}
+.ht td:nth-child(1){color:var(--muted);width:30px}
+.ht td:nth-child(2){width:26px;padding:0 4px}
+.ht td:nth-child(2) svg{width:20px;height:20px;display:block}
+.ht td:nth-child(3),.ht td:nth-child(4),.ht td:nth-child(5){text-align:right}
+.ht .tp{color:var(--warm);font-weight:500}.ht .tm{color:var(--cold);font-weight:500}
+.ht .p{color:var(--rain)}
+.ht .ar{display:inline-block;width:12px;margin-left:4px;color:var(--ink);font-family:var(--f-display)}
+.ht tr.cur td{background:color-mix(in oklch,var(--accent) 10%,var(--surface))}
+.ht tr.cur td:first-child{color:var(--accent);font-weight:600}
+body.detail .quick{display:none}
+.needle{position:absolute;left:50%;top:2px;bottom:2px;width:2px;margin-left:-1px;background:var(--ink);border-radius:2px;pointer-events:none}
+.needle::before{content:"";position:absolute;top:-2px;left:-3px;width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.note{font-size:12px;color:var(--muted);text-align:center}
+
+/* dock */
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:color-mix(in oklch,var(--surface) 94%,transparent);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);
+  padding:8px max(16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.dock-in{max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+.ribbon-wrap{position:relative;height:52px}
+.ribbon{position:absolute;inset:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x;cursor:ew-resize}
+.ribbon::-webkit-scrollbar{display:none}
+.ribbon canvas{display:block}
+.window{position:absolute;top:4px;bottom:4px;left:50%;border-radius:8px;pointer-events:none;
+  background:color-mix(in oklch,var(--accent) 12%,transparent);border:1.5px solid color-mix(in oklch,var(--accent) 55%,transparent)}
+.window.past{background:color-mix(in oklch,var(--past) 12%,transparent);border-color:color-mix(in oklch,var(--past) 55%,transparent)}
+.fade{position:absolute;top:0;bottom:0;width:28px;pointer-events:none}
+.fade.l{left:0;background:linear-gradient(90deg,var(--surface),transparent)}
+.fade.r{right:0;background:linear-gradient(-90deg,var(--surface),transparent)}
+.quick{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.quick::-webkit-scrollbar{display:none}
+.q{flex:0 0 auto;border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:6px 12px;font-size:13px;font-weight:500;cursor:pointer}
+.q:active{transform:scale(.97)}
+.q.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.q.now{color:var(--accent);border-color:color-mix(in oklch,var(--accent) 40%,var(--line))}
+.q.on.now{color:var(--surface)}
+
+@media (prefers-reduced-motion: reduce){.rows,.drag-tip,.sheet{transition:none}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-sun" viewBox="0 0 48 48"><circle cx="24" cy="24" r="9" fill="#f2b233"/><g stroke="#f2b233" stroke-width="3" stroke-linecap="round"><path d="M24 5v5M24 38v5M5 24h5M38 24h5M10.6 10.6l3.5 3.5M33.9 33.9l3.5 3.5M10.6 37.4l3.5-3.5M33.9 14.1l3.5-3.5"/></g></symbol>
+    <symbol id="i-part" viewBox="0 0 48 48"><circle cx="18" cy="18" r="8" fill="#f2b233"/><path d="M15 38h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 6.5 6.5 0 0 0 1 13z" fill="#c9d3dd" stroke="#8b9aa8" stroke-width="1.5"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 48 48"><path d="M13 36h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 36z" fill="#b7c3ce" stroke="#7d8d9c" stroke-width="1.5"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 48 48"><path d="M13 30h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 30z" fill="#a9b6c3" stroke="#6f8090" stroke-width="1.5"/><g stroke="#3d7fd6" stroke-width="2.6" stroke-linecap="round"><path d="M17 35l-2 6M25 35l-2 6M33 35l-2 6"/></g></symbol>
+    <symbol id="i-snow" viewBox="0 0 48 48"><path d="M13 29h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 29z" fill="#c4d0dc" stroke="#7d8d9c" stroke-width="1.5"/><g fill="#6c9bd0"><circle cx="16" cy="36" r="2.4"/><circle cx="24" cy="40" r="2.4"/><circle cx="32" cy="36" r="2.4"/><circle cx="20" cy="44" r="2"/><circle cx="29" cy="44" r="2"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 48 48"><path d="M30 8a16 16 0 1 0 10 26A13 13 0 0 1 30 8z" fill="#c8c2e8" stroke="#8a80c0" stroke-width="1.5"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header class="top">
+    <div class="place"><small>Exempelort</small><b>Stockholm</b></div>
+    <div class="when"><span class="rel" id="rel">Prognos</span><span class="span mono" id="span">–</span></div>
+  </header>
+
+  <section class="days" id="days" aria-label="Tio dagar. Svep åt höger för att gå bakåt i tiden.">
+    <div class="colhead"><span>Dag</span><span></span><span>Max / min</span><span>Nederb.</span><span>Vind</span></div>
+    <div class="rows" id="rows"></div>
+    <div class="drag-tip" id="tip"></div>
+    <div class="meter"><span id="meterBar"></span><i class="mark" id="meterMark"></i></div>
+  </section>
+</div>
+
+<section class="sheet" id="sheet" aria-hidden="true">
+  <div class="sheet-in">
+    <div class="sheet-top">
+      <button class="back" id="back" aria-label="Tillbaka till 10 dagar">‹</button><h1 class="dh" id="dh"></h1>
+      <div class="steps"><button id="prevDay" aria-label="Föregående dag">‹</button><button id="nextDay" aria-label="Nästa dag">›</button></div>
+    </div>
+    <div class="dsum" id="dsum"></div>
+    <table class="ht" id="ht"><thead><tr><th>Tid</th><th>Väder</th><th>Temp.</th><th>Nedb. mm</th><th>Vind (byar) m/s</th></tr></thead><tbody id="htb"></tbody></table>
+    <div class="insights" id="insights" aria-live="polite"></div>
+    <p class="note">Mockup med påhittad exempeldata. Riktig app hämtar prognos och historik från Open-Meteo.</p>
+  </div>
+</section>
+
+<nav class="dock" id="dock" aria-label="Tidsresa">
+  <div class="dock-in">
+    <div class="ribbon-wrap">
+      <div class="ribbon" id="ribbon" tabindex="0" aria-label="Tidslinje, dra för att bläddra"><canvas id="rc"></canvas></div>
+      <div class="needle"></div>
+      <div class="fade l"></div><div class="fade r"></div>
+    </div>
+    <div class="quick" id="quick"></div>
+  </div>
+</nav>
+
+<script>
+(()=>{
+const DAY=864e5;
+const MON=["jan","feb","mar","apr","maj","jun","jul","aug","sep","okt","nov","dec"];
+const WD=["Sön","Mån","Tis","Ons","Tor","Fre","Lör"];
+const WDL=["söndag","måndag","tisdag","onsdag","torsdag","fredag","lördag"];
+const TODAY=Date.UTC(2026,10,28)/DAY;
+const START=Date.UTC(2024,11,1)/DAY;
+const END=TODAY+10;
+const SPAN=10;
+const dn=(y,m,d)=>Date.UTC(y,m,d)/DAY;
+const dt=n=>new Date(n*DAY);
+const fmt=(x,d=0)=>{const s=Math.abs(x).toFixed(d).replace(".",",");return (x<0&&+s.replace(",",".")!==0?"−":"")+s};
+const deg=x=>fmt(Math.round(x))+"°";
+
+/* ---------- example data (seeded, plausible for Stockholm) ---------- */
+let seed=20261128;const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const days=[];let a=0,depth=0;
+for(let n=START-40;n<=END+12;n++){
+  const d=dt(n),doy=(n-dn(d.getUTCFullYear(),0,1));
+  const normal=7.2-10.2*Math.cos(2*Math.PI*(doy-22)/365.25);
+  a=0.78*a+(rnd()+rnd()+rnd()-1.5)*2.2;
+  let mean=normal+a;
+  let pr=rnd()<0.42?-Math.log(rnd()+1e-6)*2.6:0;
+  if(n>=dn(2025,11,16)&&n<=dn(2025,11,27)){mean=-3.5-3*Math.sin((n-dn(2025,11,16))/2)-rnd()*2;pr=(n>=dn(2025,11,20)&&n<=dn(2025,11,22))?6+rnd()*3:0}
+  if(n>=TODAY-9&&n<=TODAY){mean=-4.2-2.6*Math.sin((n-TODAY+9)/1.6)-rnd()*1.4;pr=n===TODAY-3?3.5:0}
+  if(n>TODAY&&n<=TODAY+3){mean=-3+(n-TODAY)*0.6;pr=n===TODAY+2?1.2:0}
+  if(n>TODAY+3){mean=0.8+rnd()*2;pr=n===TODAY+5?7:pr}
+  if(n>=dn(2026,5,15)&&n<=dn(2026,5,22)){mean=19+rnd()*3;pr=n===dn(2026,5,19)?0:pr*.3}
+  const summer=Math.max(0,Math.cos(2*Math.PI*(doy-190)/365.25));
+  const range=3.2+5*summer+rnd()*2.5;
+  const tmax=mean+range/2,tmin=mean-range/2;
+  const snowf=mean<0.6?pr*1.1:0;
+  depth=Math.max(0,depth+snowf-Math.max(0,tmax)*0.7-(mean>=0.6?pr*0.35:0));
+  const cloud=pr>0?0.85:Math.min(1,Math.max(0,0.45+(rnd()-.5)*0.9));
+  const sun=+Math.max(0,(1-cloud)*(4+12*summer)).toFixed(1);
+  const cond=pr>0.4?(mean<0.6?"snow":"rain"):cloud>0.7?"cloud":cloud>0.35?"part":"sun";
+  days.push({n,mean,tmax,tmin,pr,snowf,depth,cond,normal,sun,wind:2+rnd()*7});
+}
+const byN=n=>days[n-(START-40)];
+const COND={sun:"Klart",part:"Halvklart",cloud:"Mulet",rain:"Regn",snow:"Snö"};
+
+/* ---------- landmarks ---------- */
+const lm=[];
+for(let y=2024;y<=2026;y++){
+  let mid=dn(y,5,19);while(dt(mid).getUTCDay()!==5)mid++;
+  lm.push({n:dn(y,3,30),name:"Valborg",kind:"holiday"});
+  lm.push({n:mid,name:"Midsommarafton",kind:"holiday"});
+  lm.push({n:dn(y,11,24),name:"Julafton",kind:"jul"});
+  lm.push({n:dn(y,11,31),name:"Nyårsafton",kind:"holiday"});
+}
+const LM=lm.filter(l=>l.n>=START&&l.n<=END).sort((x,y)=>x.n-y.n);
+const lmAt=n=>LM.find(l=>l.n===n);
+
+/* ---------- state ---------- */
+// anchor = first of the ten days. detail = open day or null.
+const MAXA=END-SPAN+1;
+let anchor=TODAY, detail=null;
+const clampA=n=>Math.max(START,Math.min(MAXA,n));
+const clampD=n=>Math.max(START,Math.min(END,n));
+
+function rel(n){
+  const d=n-TODAY,ad=Math.abs(d);
+  if(d===0)return"Idag"; if(d===-1)return"Igår"; if(d===1)return"Imorgon";
+  if(d>0)return`Om ${d} dagar`;
+  if(ad<14)return`För ${ad} dagar sedan`;
+  if(ad<60)return`För ${Math.round(ad/7)} veckor sedan`;
+  if(ad<350)return`För ${Math.round(ad/30.4)} månader sedan`;
+  const y=Math.floor(ad/365.25),m=Math.round((ad-y*365.25)/30.4);
+  return`För ${y} år${m?` och ${m} mån`:""} sedan`;
+}
+const dateStr=n=>{const d=dt(n);return`${WDL[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`};
+const shortStr=(n,yr)=>{const d=dt(n);return`${d.getUTCDate()} ${MON[d.getUTCMonth()]}${yr||d.getUTCFullYear()!==dt(TODAY).getUTCFullYear()?" "+d.getUTCFullYear():""}`};
+function tempColor(t){
+  const h=t<=-10?255:t<=0?255-(t+10)*2.5:t<=12?230-t*7:t<=24?146-(t-12)*7:60-(Math.min(t,32)-24)*3;
+  return `oklch(0.66 0.15 ${h.toFixed(0)})`;
+}
+function hourly(d){
+  const prev=byN(d.n-1)||d,next=byN(d.n+1)||d,out=[];
+  for(let h=0;h<24;h++){
+    const c=-Math.cos(((h-4)/24)*2*Math.PI);
+    let t=d.tmin+(d.tmax-d.tmin)*(c+1)/2;
+    if(h<4)t=t*.6+prev.tmin*.4; if(h>20)t=t*.7+next.tmin*.3;
+    const r=Math.sin(d.n*12.9898+h*78.233)*43758.5453,f=r-Math.floor(r);
+    const wet=d.pr>0.1&&((h+d.n)%24>=8&&(h+d.n)%24<8+Math.min(14,2+d.pr*2));
+    const p=wet?d.pr/Math.min(14,2+d.pr*2)*(0.5+f):0;
+    const w=Math.max(0.5,d.wind*(0.75+0.5*Math.sin((h+3)/24*2*Math.PI)+(f-.5)*.3));
+    const dir=((d.n*47)%360+h*4+360)%360;
+    const cond=p>0.05?(t<0.6?"snow":"rain"):(h<7||h>18)&&(d.cond==="sun"||d.cond==="part")?"moon":d.cond==="rain"||d.cond==="snow"?"cloud":d.cond;
+    out.push({h,t,p,w,g:w*1.55+1,dir,cond});
+  }
+  return out;
+}
+
+/* ---------- insights (detail view) ---------- */
+function insights(n){
+  const d=byN(n),out=[];
+  let k=0,fdd=0;for(let i=n;i>=START-40;i--){const x=byN(i);if(x.mean<0){k++;fdd+=-x.mean}else break}
+  if(k>=3){const ice=Math.min(40,2.4*Math.sqrt(fdd));
+    out.push({cls:"alert wide",k:"Is på sjön",v:`${k} dygn i rad under noll`,s:`Grov uppskattning: ~${fmt(ice)} cm kärnis på mindre sjöar. Kontrollera alltid isen på plats.`});
+  } else out.push({cls:"wide",k:"Is på sjön",v:k?`${k} dygn under noll`:"Ingen köldperiod",s:k?"För kort period för att isen ska hinna lägga sig.":"Dygnsmedel över noll. Ingen ny is bildas."});
+  const l=lmAt(n),jul=l&&l.kind==="jul";
+  out.push({cls:d.depth>=1?"yes":"",k:jul?"Vit jul?":"Snö på marken",v:d.depth>=1?(jul?`Ja, ${fmt(d.depth)} cm`:`${fmt(d.depth)} cm`):(jul?"Nej, grön jul":"Barmark"),s:d.snowf>0.3?`${fmt(d.snowf,1)} cm nysnö`:"Ingen nysnö"});
+  const diff=d.mean-d.normal;
+  out.push({cls:"",k:"Mot det normala",v:`${diff>0?"+":""}${fmt(diff,1)}°`,s:Math.abs(diff)<1?"Som vanligt för datumet":diff<0?"Kallare än normalt":"Varmare än normalt"});
+  return out;
+}
+
+/* ---------- render ---------- */
+const $=id=>document.getElementById(id);
+function renderRows(){
+  let lo=99,hi=-99;for(let i=0;i<SPAN;i++){const x=byN(anchor+i);lo=Math.min(lo,x.tmin);hi=Math.max(hi,x.tmax)}
+  $("rows").innerHTML=Array.from({length:SPAN},(_,i)=>{
+    const n=anchor+i,x=byN(n),d=dt(n),l=lmAt(n);
+    const cls=n===TODAY?"today":n<TODAY?"past":"";
+    const name=n===TODAY?"Idag":n===TODAY+1?"Imorgon":WD[d.getUTCDay()];
+    const prc=x.pr<0.1?"0 mm":`${fmt(x.pr,1)} mm`;
+    const pcls=x.pr<0.1?"":x.cond==="snow"?"snowy":"wet";
+    const grad=`linear-gradient(90deg,${tempColor(x.tmin)},${tempColor(x.tmax)})`;
+    return `<button class="row ${cls} ${l?"lm":""}" data-n="${n}" aria-label="${dateStr(n)}, ${COND[x.cond]}, ${deg(x.tmax)} till ${deg(x.tmin)}">
+      <span class="dd"><b>${name}</b><small ${l?`data-lm="${l.name==="Midsommarafton"?"Midsommar":l.name}"`:""}>${d.getUTCDate()} ${MON[d.getUTCMonth()]}</small></span>
+      <svg aria-hidden="true"><use href="#i-${x.cond}"/></svg>
+      <span class="tt"><b>${deg(x.tmax)}</b><i style="background:${grad}"></i><span>${deg(x.tmin)}</span></span>
+      <span class="pr ${pcls}">${prc}</span>
+      <span class="wd">${fmt(x.wind)} m/s</span>
+    </button>`}).join("");
+  const last=anchor+SPAN-1;
+  $("span").textContent=`${shortStr(anchor)} – ${shortStr(last)}`;
+  const l=LM.find(l=>l.n>=anchor&&l.n<=last);
+  $("rel").textContent=anchor===TODAY?"Prognos 10 dagar":last<TODAY?(l?`${l.name} · `:"")+rel(anchor).toLowerCase():anchor<TODAY?"Uppmätt och prognos":"Prognos";
+  $("rel").style.color=last<TODAY?"var(--past)":"";
+}
+function renderDetail(){
+  if(detail===null)return;
+  const n=detail,d=byN(n),isNow=n===TODAY,isPast=n<TODAY,l=lmAt(n);
+  const badge=isNow?`<span class="badge now"><i></i>Idag</span>`:isPast?`<span class="badge hist"><i></i>Uppmätt${l?" · "+l.name:""}</span>`:`<span class="badge fc"><i></i>Prognos</span>`;
+  $("dh").textContent=dateStr(n).replace(/^./,c=>c.toUpperCase());
+  $("dsum").innerHTML=`${badge}<span>${COND[d.cond]}</span><span><b class="mono">${deg(d.tmax)}</b> / ${deg(d.tmin)}</span><span><b class="mono">${fmt(d.pr,1)}</b> mm</span><span>${rel(n)}</span>`;
+  const now=isNow?14:-1;
+  $("htb").innerHTML=hourly(d).map(h=>{
+    const pr=h.p<0.05?"":h.p<1?fmt(h.p,1):fmt(h.p,1);
+    return `<tr class="${h.h===now?"cur":""}"><td>${String(h.h).padStart(2,"0")}</td><td><svg aria-hidden="true"><use href="#i-${h.cond}"/></svg></td>
+    <td class="${Math.round(h.t)>0?"tp":"tm"}">${deg(h.t)}</td><td class="p">${pr}</td>
+    <td>${fmt(h.w)} (${fmt(h.g)})<span class="ar" style="transform:rotate(${h.dir}deg)" aria-label="från ${h.dir}°">↑</span></td></tr>`}).join("");
+  $("insights").innerHTML=insights(n).map(i=>`<div class="ins ${i.cls}"><span class="k">${i.k}</span><span class="v">${i.v}</span><span class="s">${i.s}</span></div>`).join("");
+  $("prevDay").disabled=n<=START;$("nextDay").disabled=n>=END;
+}
+function renderQuick(){
+  const prevJul=[...LM].reverse().find(l=>l.kind==="jul"&&l.n<TODAY);
+  const prevMid=[...LM].reverse().find(l=>l.name==="Midsommarafton"&&l.n<TODAY);
+  const items=[{t:"Nu",n:TODAY,c:"now"},{t:"Förra veckan",n:TODAY-7},{t:"Förra julen",n:prevJul.n},{t:"Midsommar",n:prevMid.n},{t:"Ett år sedan",n:TODAY-365}];
+  $("quick").innerHTML=items.map(i=>`<button class="q ${i.c||""} ${i.n===anchor?"on":""}" data-n="${i.n}">${i.t}</button>`).join("");
+}
+function renderAll(){renderRows();renderDetail();renderQuick();syncRibbon()}
+
+/* ---------- navigation ---------- */
+function bigTarget(dir){
+  if(dir>0)return anchor<TODAY?TODAY:MAXA;
+  const pool=LM.filter(l=>l.kind==="jul"&&l.n<anchor-1);
+  return pool.length?pool[pool.length-1].n:START;
+}
+const smallTarget=dir=>clampA(anchor+dir*7);
+function go(n,dir){
+  n=clampA(n);if(n===anchor)return;
+  dir=dir??Math.sign(n-anchor);anchor=n;
+  const r=$("rows");
+  if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+    r.style.transition="none";r.style.transform=`translateX(${dir>0?36:-36}px)`;r.style.opacity=".2";
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{r.style.transition="";r.style.transform="";r.style.opacity=""}));
+  }
+  renderAll();
+  try{navigator.vibrate&&navigator.vibrate(8)}catch(e){}
+}
+const labelFor=n=>{const l=lmAt(n);return n===TODAY?"Nu":l?`${l.name} ${dt(n).getUTCFullYear()}`:shortStr(n)};
+
+function openDetail(n){detail=clampD(n);document.body.classList.add("detail");renderDetail();$("sheet").classList.add("open");$("sheet").setAttribute("aria-hidden","false");$("sheet").scrollTop=0;syncRibbon()}
+function closeDetail(){detail=null;document.body.classList.remove("detail");$("sheet").classList.remove("open");$("sheet").setAttribute("aria-hidden","true");syncRibbon()}
+function stepDetail(k){
+  detail=clampD(detail+k);
+  if(detail<anchor||detail>anchor+SPAN-1)anchor=clampA(detail-(k>0?0:SPAN-1));
+  renderAll();
+}
+
+/* ---------- swipe on the ten days ---------- */
+const box=$("days"),tip=$("tip"),bar=$("meterBar"),mark=$("meterMark");
+let sx=0,sy=0,st=0,drag=false,locked=null,pid=null,moved=false;
+box.addEventListener("pointerdown",e=>{sx=e.clientX;sy=e.clientY;st=performance.now();drag=true;locked=null;moved=false;pid=e.pointerId});
+box.addEventListener("pointermove",e=>{
+  if(!drag||e.pointerId!==pid)return;
+  const dx=e.clientX-sx,dy=e.clientY-sy;
+  if(locked===null&&(Math.abs(dx)>8||Math.abs(dy)>8)){locked=Math.abs(dx)>Math.abs(dy)?"x":"y";if(locked==="x"){box.setPointerCapture(pid);moved=true}}
+  if(locked!=="x")return;
+  const w=box.clientWidth,f=Math.min(1,Math.abs(dx)/w),dir=dx>0?-1:1,big=f>0.42;
+  $("rows").style.transition="none";$("rows").style.transform=`translateX(${dx*0.3}px)`;
+  const tgt=big?bigTarget(dir):smallTarget(dir),can=tgt!==anchor&&Math.abs(dx)>28;
+  tip.className="drag-tip"+(can?" on":"")+(big?" big-jump":"");
+  const what=big?labelFor(tgt):"1 vecka",sub=big?rel(tgt).toLowerCase():shortStr(tgt);
+  tip.innerHTML=dir<0?`← ${what} <small>${sub}</small>`:`${what} → <small>${sub}</small>`;
+  const half=w/2,len=f*half;
+  bar.style.left=dx>0?half+"px":(half-len)+"px";bar.style.width=len+"px";
+  mark.style.left=(dx>0?half+0.42*half:half-0.42*half)+"px";mark.style.display="block";
+});
+function endDrag(e){
+  if(!drag)return;drag=false;tip.className="drag-tip";bar.style.width="0";mark.style.display="none";
+  $("rows").style.transition="";$("rows").style.transform="";
+  if(locked!=="x"||!e)return;
+  const dx=e.clientX-sx,w=box.clientWidth,f=Math.abs(dx)/w,v=Math.abs(dx)/(performance.now()-st),dir=dx>0?-1:1;
+  if(Math.abs(dx)<28)return;
+  const big=f>0.42||(v>1.6&&Math.abs(dx)>90);
+  go(big?bigTarget(dir):smallTarget(dir),-dir);
+}
+box.addEventListener("pointerup",endDrag);box.addEventListener("pointercancel",()=>endDrag(null));
+box.addEventListener("click",e=>{if(moved){moved=false;return}const r=e.target.closest(".row");if(r)openDetail(+r.dataset.n)});
+document.addEventListener("keydown",e=>{
+  if(e.target.closest&&e.target.closest("input,textarea"))return;
+  if(detail!==null){
+    if(e.key==="Escape")closeDetail();
+    if(e.key==="ArrowLeft")stepDetail(-1);if(e.key==="ArrowRight")stepDetail(1);return;
+  }
+  if(e.key==="ArrowLeft"){e.preventDefault();go(e.shiftKey?bigTarget(-1):smallTarget(-1))}
+  if(e.key==="ArrowRight"){e.preventDefault();go(e.shiftKey?bigTarget(1):smallTarget(1))}
+});
+$("back").addEventListener("click",closeDetail);
+$("prevDay").addEventListener("click",()=>stepDetail(-1));
+$("nextDay").addEventListener("click",()=>stepDetail(1));
+$("quick").addEventListener("click",e=>{const b=e.target.closest(".q");if(!b)return;if(detail!==null)closeDetail();go(+b.dataset.n)});
+
+/* ---------- date ribbon ---------- */
+const rib=$("ribbon"),rc=$("rc"),PX=7;let progScroll=false,raf=0;
+function drawRibbon(){
+  const vw=rib.clientWidth,dpr=Math.min(2,window.devicePixelRatio||1),total=(END-START+1)*PX,H=52;
+  rc.width=(total+vw)*dpr;rc.height=H*dpr;rc.style.width=(total+vw)+"px";rc.style.height=H+"px";
+  const g=rc.getContext("2d"),cs=getComputedStyle(document.documentElement),c=k=>cs.getPropertyValue(k).trim();
+  g.setTransform(dpr,0,0,dpr,0,0);const off=vw/2;
+  g.textAlign="center";
+  for(let n=START;n<=END;n++){
+    const x=off+(n-START)*PX,d=dt(n),dom=d.getUTCDate(),wd=d.getUTCDay();
+    const future=n>TODAY;
+    g.fillStyle=c("--muted");g.globalAlpha=future?.5:1;
+    const tall=wd===1;
+    g.fillRect(x+PX/2-.5,tall?26:30,1,tall?10:6);
+    if(tall){g.font="500 10px 'IBM Plex Mono', monospace";g.fillStyle=c("--ink");g.globalAlpha=future?.55:.85;g.fillText(String(dom),x+PX/2,22)}
+    if(dom===1){g.globalAlpha=1;g.fillStyle=c("--ink");g.font="600 11px 'Familjen Grotesk', sans-serif";g.textAlign="left";
+      g.fillText(d.getUTCMonth()===0?`jan ${d.getUTCFullYear()}`:MON[d.getUTCMonth()],x+2,48);g.textAlign="center";
+      g.fillStyle=c("--muted");g.fillRect(x,38,1,12)}
+    g.globalAlpha=1;
+  }
+  LM.forEach(l=>{const x=off+(l.n-START)*PX+PX/2;g.fillStyle=l.kind==="jul"?c("--past"):c("--muted");
+    g.beginPath();g.arc(x,8,l.kind==="jul"?3.5:2.5,0,7);g.fill()});
+  const xt=off+(TODAY-START)*PX+PX/2;g.fillStyle=c("--accent");g.fillRect(xt-1,26,2,14);
+  g.font="600 9px 'IBM Plex Mono', monospace";g.fillText("IDAG",xt,8+3);
+}
+// The needle (window left edge) sits at the ribbon's centre.
+const focusDay=()=>detail!==null?detail:anchor;
+function syncRibbon(){
+  const target=(focusDay()-START)*PX;if(Math.abs(rib.scrollLeft-target)<PX/2)return;
+  progScroll=target;rib.scrollLeft=target;
+  clearTimeout(syncRibbon.t);syncRibbon.t=setTimeout(()=>progScroll=false,80);
+}
+rib.addEventListener("scroll",()=>{
+  if(progScroll!==false&&Math.abs(rib.scrollLeft-progScroll)<2)return;
+  progScroll=false;
+  if(raf)return;
+  raf=requestAnimationFrame(()=>{raf=0;
+    const n=START+Math.round(rib.scrollLeft/PX);
+    if(detail!==null){const d=clampD(n);if(d!==detail){detail=d;if(detail<anchor||detail>anchor+SPAN-1)anchor=clampA(detail);renderRows();renderDetail();renderQuick()}}
+    else{const a2=clampA(n);if(a2!==anchor){anchor=a2;renderRows();renderQuick()}}
+  });
+},{passive:true});
+let rdx=null,rsl=0;
+rib.addEventListener("pointerdown",e=>{if(e.pointerType!=="mouse")return;rdx=e.clientX;rsl=rib.scrollLeft;rib.setPointerCapture(e.pointerId)});
+rib.addEventListener("pointermove",e=>{if(rdx===null)return;rib.scrollLeft=rsl-(e.clientX-rdx)*1.5});
+rib.addEventListener("pointerup",()=>rdx=null);
+
+function layout(){document.documentElement.style.setProperty("--dock-h",$("dock").offsetHeight+"px");drawRibbon();
+  const t=(focusDay()-START)*PX;progScroll=t;rib.scrollLeft=t;setTimeout(()=>progScroll=false,120)}
+addEventListener("resize",layout);
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",drawRibbon);
+new MutationObserver(drawRibbon).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+
+renderAll();layout();
+document.fonts&&document.fonts.ready.then(drawRibbon);
+})();
+</script>
