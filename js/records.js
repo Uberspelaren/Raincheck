@@ -98,7 +98,9 @@ export function summarizeChunk(json, from, to) {
     const spaced = pickTop(cand[c.id], c, KEEP);
     // near the chunk's edges, keep the best unspaced days too: a neighbour across the border may beat the day
     // that suppressed them here, and the final spacing over all chunks must still be able to pick them
-    const edge = cand[c.id].filter((e) => (e.n - from < MIN_GAP_DAYS || to - e.n < MIN_GAP_DAYS) && !spaced.includes(e));
+    // (a suppressor can sit up to MIN_GAP_DAYS - 1 inside the edge and suppress as far again, hence 2·gap − 1)
+    const W = 2 * MIN_GAP_DAYS - 1;
+    const edge = cand[c.id].filter((e) => (e.n - from < W || to - e.n < W) && !spaced.includes(e));
     edge.sort((a, b) => c.dir * (b.v - a.v));
     lists[c.id] = [...spaced, ...edge.slice(0, EDGE_KEEP)];
   }

@@ -245,6 +245,13 @@ test("summarizeChunk: a record next to a chunk border survives the spacing on bo
   assert.deepEqual(top.map((e) => isoOf(e.n)), ["1980-01-03", "1979-12-26"]);
 });
 
+test("summarizeChunk: a day 7+ days from the border, suppressed by a day the next chunk beats, is kept", () => {
+  const doc = (rows) => ({ daily: { time: rows.map((r) => r[0]), temperature_2m_min: rows.map((r) => r[1]) } });
+  const a = summarizeChunk(doc([["1979-12-24", -24], ["1979-12-30", -25]]), dayNum("1975-01-01"), dayNum("1979-12-31"));
+  const b = summarizeChunk(doc([["1980-01-02", -26]]), dayNum("1980-01-01"), dayNum("1984-12-31"));
+  assert.deepEqual(pickTop([...a.lists.cold, ...b.lists.cold], cat("cold"), 2).map((e) => isoOf(e.n)), ["1980-01-02", "1979-12-24"]);
+});
+
 test("open chunk with no values yet (new five-year block): stored as empty, not an error", async () => {
   // 2030-01-03: the new block 2030-.. covers no archived day yet
   const r = summarizeChunk({ daily: { time: ["2029-12-28"], temperature_2m_max: [null] } }, dayNum("2029-12-28"), dayNum("2029-12-28"));

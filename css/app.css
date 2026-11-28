@@ -51,6 +51,8 @@ a{color:var(--accent)}
 .subline .status{flex:1 1 auto;min-width:0}
 .recbtn{flex:0 0 auto;width:26px;height:26px;margin:-5px 2px -5px 0;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--muted);cursor:pointer;display:grid;place-items:center}
 .recbtn svg{width:15px;height:15px}
+.recbtn{position:relative}
+.recbtn::after{content:"";position:absolute;inset:-9px} /* a bigger touch target, same look and layout */
 .recbtn:active{transform:scale(.95)}
 
 /* degraded-state line: small, never blocking */
