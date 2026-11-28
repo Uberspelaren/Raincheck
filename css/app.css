@@ -215,15 +215,18 @@ body.detail .quick{display:none}
    right under them. Without the cap an iPad in portrait gets 95 px tall day rows. Phones never match this
    (in landscape they are under 700 px tall), so the approved phone layout is untouched. */
 @media (min-width:700px) and (min-height:700px){
-  :root{--frame-h:min(100dvh - 32px, 900px); --frame-pad:calc((100dvh - var(--frame-h)) / 2)}
-  body{display:flex;flex-direction:column;justify-content:center}
+  /* one height for both the centering and the dock, so they cannot drift apart when Safari's toolbar changes */
+  :root{--vh:100vh; --frame-h:min(var(--vh) - 32px, 900px); --frame-pad:calc((var(--vh) - var(--frame-h)) / 2)}
+  body{display:flex;flex-direction:column;justify-content:center;height:var(--vh)}
   .app{height:var(--frame-h);width:100%}
-  .dock{left:50%;right:auto;bottom:var(--frame-pad);width:460px;transform:translateX(-50%);
+  .dock{left:50%;right:auto;bottom:max(var(--frame-pad), calc(env(safe-area-inset-bottom,0px) + 8px));width:460px;transform:translateX(-50%);
     border:1px solid var(--line);border-radius:var(--r);padding:8px 12px 10px;box-shadow:0 8px 30px rgb(0 0 0 / .06)}
   /* the day opens inside the same frame, so a long day scrolls away under the ribbon card, not past it;
      place and records cover the ribbon and use the whole height, starting where the frame starts */
   .sheet{top:var(--frame-pad);bottom:var(--frame-pad)}
-  .place-sheet,.rec-sheet{top:0;bottom:0;padding-top:calc(10px + var(--frame-pad))}
+  .sheet:not(.open){transform:translateY(calc(100% + var(--frame-pad)))} /* slides in from the screen's edge */
+  .place-sheet,.rec-sheet{top:0;bottom:0;padding-top:calc(10px + max(var(--frame-pad), env(safe-area-inset-top,0px)))}
 }
+@supports (height:100dvh){@media (min-width:700px) and (min-height:700px){:root{--vh:100dvh}}}
 
 @media (prefers-reduced-motion: reduce){.rows,.drag-tip,.sheet{transition:none}}

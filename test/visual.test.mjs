@@ -159,6 +159,10 @@ function installChecker() {
             out.push(`${name}: ${a.what} cut by ${e === c ? "its row" : label(e)} (${a.rc.left.toFixed(1)}–${a.rc.right.toFixed(1)} vs ${er.left.toFixed(1)}–${er.right.toFixed(1)})`);
             break;
           }
+          if (e !== c && s.overflowY !== "visible" && (a.rc.top < er.top - 0.5 || a.rc.bottom > er.bottom + 0.5)) {
+            out.push(`${name}: ${a.what} cut at the top or bottom by ${label(e)}`);
+            break;
+          }
         }
       }
       for (let i = 0; i < atoms.length; i++) for (let j = i + 1; j < atoms.length; j++) {
