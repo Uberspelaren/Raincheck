@@ -4,6 +4,7 @@ import {
   dayNum, isoOf, localParts, todayIn, midsommarafton, landmarks, landmarkAt, previousLandmark, makeNav, frostStreak,
   iceEstimate, computeNormals, normalFor, insights, rel, fmt, deg, wmoCond, metCond, cleanDay, mergeDay, readSnapshot,
   cleanPlace, yearBefore, spanStr, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
+  sunAltitude, localHourToUtc, isDaylight, dayNightCond,
 } from "../js/model.js";
 
 test("dayNum / isoOf round trip and reject impossible dates", () => {
@@ -210,4 +211,41 @@ test("readSnapshot validates the committed document", () => {
   assert.throws(() => readSnapshot({ ...ok, place: { ...ok.place, slug: "../etc" } }));
   assert.throws(() => readSnapshot({ ...ok, days: [{ date: "2026-11-28" }] }));
   assert.throws(() => readSnapshot(null));
+});
+
+test("day and night come from the sun, also for old archive days", () => {
+  const sthlm = { lat: 59.3293, lon: 18.0686 }, tz = "Europe/Stockholm";
+  const pattern = (place, iso) => Array.from({ length: 24 }, (_, h) => (isDaylight(place, dayNum(iso), h, tz) ? "D" : "n")).join("");
+  // 28 Jul 1963 (CET all year, no DST then): sunrise about 04:15, sunset about 21:15
+  assert.equal(pattern(sthlm, "1963-07-28"), "nnnnDDDDDDDDDDDDDDDDDnnn");
+  // winter solstice: matches Open-Meteo's own is_day in the Dec 2025 fixture (09..14)
+  assert.equal(pattern(sthlm, "2025-12-21"), "nnnnnnnnnDDDDDDnnnnnnnnn");
+  // Kiruna: midnight sun and polar night
+  const kiruna = { lat: 67.855, lon: 20.225 };
+  assert.equal(pattern(kiruna, "2026-06-21"), "D".repeat(24));
+  assert.equal(pattern(kiruna, "2026-12-21"), "n".repeat(24));
+  // noon sun at the June solstice in Stockholm is about 90 - 59.33 + 23.44 = 54.1 degrees
+  const noon = Date.UTC(2026, 5, 21, 10, 50);
+  assert.ok(Math.abs(sunAltitude(sthlm.lat, sthlm.lon, noon) - 54.1) < 0.5);
+  // no place -> unknown, the stored condition stays
+  assert.equal(isDaylight(null, dayNum("2026-07-01"), 12, tz), null);
+});
+
+test("local clock hours map to UTC with the historical and DST offsets", () => {
+  const tz = "Europe/Stockholm";
+  assert.equal(new Date(localHourToUtc(dayNum("1963-07-28"), 12, tz)).toISOString(), "1963-07-28T11:00:00.000Z");
+  assert.equal(new Date(localHourToUtc(dayNum("2026-07-28"), 12, tz)).toISOString(), "2026-07-28T10:00:00.000Z");
+  assert.equal(new Date(localHourToUtc(dayNum("2026-01-15"), 0, tz)).toISOString(), "2026-01-14T23:00:00.000Z");
+  // without a usable zone the fixed offset is used
+  assert.equal(new Date(localHourToUtc(dayNum("2026-07-28"), 12, null, 7200)).toISOString(), "2026-07-28T10:00:00.000Z");
+});
+
+test("clear sky shows a moon only when the sun is down", () => {
+  assert.equal(dayNightCond("sun", false), "moon");
+  assert.equal(dayNightCond("part", false), "moon");
+  assert.equal(dayNightCond("moon", true), "sun"); // e.g. a wrong is_day already in the cache
+  assert.equal(dayNightCond("cloud", false), "cloud");
+  assert.equal(dayNightCond("rain", true), "rain");
+  assert.equal(dayNightCond("moon", null), "moon");
+  assert.equal(dayNightCond("sun", null), "sun");
 });

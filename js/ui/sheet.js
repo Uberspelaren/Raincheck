@@ -1,5 +1,5 @@
 // Day view: summary line, dense 24-hour table (like yr.no), and the insight cards.
-import { COND, compass, dateStr, deg, fmt, hasData, insights, landmarkAt, rel } from "../model.js";
+import { COND, compass, dateStr, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, rel } from "../model.js";
 import { $, h, icon, replace } from "./dom.js";
 
 const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "MET Norway", snapshot: "sparad ögonblicksbild" };
@@ -21,7 +21,7 @@ export function stationLine(stn) {
   return "Uppmätt vid " + parts.join(" och ");
 }
 
-export function renderDetail({ n, today, getDay, normals, currentHour, start, end, obs = null }) {
+export function renderDetail({ n, today, getDay, normals, currentHour, start, end, obs = null, place = null, tz = null, offset = 0 }) {
   const d = getDay(n), isNow = n === today, isPast = n < today, l = landmarkAt(n), ok = hasData(d);
   const measured = isPast && ok && !!d.stn;
   $("dh").textContent = dateStr(n).replace(/^./, (c) => c.toUpperCase());
@@ -64,7 +64,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     } else wind.push("–");
     rows.push(h("tr", { class: [hr === now ? "cur" : "", x && x.measured ? "meas" : ""].filter(Boolean).join(" ") || null, title: x && x.measured ? "Uppmätt" : null },
       h("td", null, String(hr).padStart(2, "0")),
-      h("td", null, icon(x ? x.cond : null)),
+      h("td", null, icon(x ? dayNightCond(x.cond, isDaylight(place, n, hr, tz, offset)) : null)),
       h("td", { class: tempCls }, deg(t)),
       h("td", { class: "p" }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
       h("td", null, wind)));

@@ -117,3 +117,19 @@ test("open-meteo forecast: 200 with history but no forecast days is invalid", as
   const n = createNet({ fetchImpl: async () => new Response(JSON.stringify(fixture("openmeteo-forecast-no-future.json")), { status: 200 }) });
   await assert.rejects(om.forecast(n, STOCKHOLM, FIXTURE_NOW), (e) => e.kind === "invalid" && /forecast days missing/.test(e.message));
 });
+
+test("open-meteo: a wrong is_day (all 0, as in the 1963 archive) no longer puts a moon on a July noon", async () => {
+  const { dayNightCond, isDaylight } = await import("../js/model.js");
+  const hours = Array.from({ length: 24 }, (_, h) => `1963-07-28T${String(h).padStart(2, "0")}:00`);
+  const json = {
+    timezone: "Europe/Stockholm", utc_offset_seconds: 3600,
+    hourly: { time: hours, temperature_2m: hours.map(() => 15), weather_code: hours.map(() => 0), is_day: hours.map(() => 0) },
+    daily: { time: ["1963-07-28"], weather_code: [1], temperature_2m_max: [20], temperature_2m_min: [11] },
+  };
+  const d = om.parseOpenMeteo(json, "om-archive", FIXTURE_NOW).days[0];
+  const shown = d.hours.map((x, h) => dayNightCond(x.cond, isDaylight(STOCKHOLM, d.n, h, "Europe/Stockholm")));
+  assert.equal(shown[12], "sun");
+  assert.equal(shown[0], "moon");
+  assert.equal(shown.filter((c) => c === "sun").length, 17);
+  assert.ok(!om.HOURLY.includes("is_day"), "is_day is not requested any more");
+});

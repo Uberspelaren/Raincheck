@@ -281,6 +281,45 @@ export function wmoCond(code, isDay = 1) {
   if (isDay === 0 && (k === "sun" || k === "part")) return "moon";
   return k;
 }
+/* ---------------- day and night ---------------- */
+const RAD = Math.PI / 180;
+/** Sun altitude in degrees at instant `ms` (UTC) seen from lat/lon. Low-precision solar ephemeris, good to about 0.1 degree. */
+export function sunAltitude(lat, lon, ms) {
+  const d = ms / DAY_MS - 10957.5; // days since J2000.0 (2000-01-01 12:00 UTC)
+  const g = (357.529 + 0.98560028 * d) * RAD; // mean anomaly
+  const q = 280.459 + 0.98564736 * d; // mean longitude
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD; // ecliptic longitude
+  const e = (23.439 - 0.00000036 * d) * RAD; // obliquity
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = (18.697374558 + 24.06570982441908 * d) * 15 * RAD;
+  const ha = gmst + lon * RAD - ra;
+  const la = lat * RAD;
+  return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / RAD;
+}
+/** The UTC instant of local clock time `hour`:00 on day `n` in `tz` (IANA, historical offsets included), else a fixed offset. */
+export function localHourToUtc(n, hour, tz, offsetSeconds = 0) {
+  const wall = n * DAY_MS + hour * 36e5;
+  let ms = wall - (Number.isFinite(offsetSeconds) ? offsetSeconds : 0) * 1000;
+  if (!(tz && validTimeZone(tz))) return ms;
+  for (let i = 0; i < 2; i++) {
+    const p = localParts(ms, tz, offsetSeconds);
+    ms += wall - (p.n * DAY_MS + p.hour * 36e5 + p.minute * 6e4);
+  }
+  return ms;
+}
+/** true if the sun is up (upper limb above the horizon, with refraction) at local `hour`:00 of day `n`; null without a place. */
+export function isDaylight(place, n, hour, tz, offsetSeconds = 0) {
+  const lat = num(place?.lat, -90, 90), lon = num(place?.lon, -180, 180);
+  if (lat === null || lon === null || !Number.isFinite(n)) return null;
+  return sunAltitude(lat, lon, localHourToUtc(n, hour, tz, offsetSeconds)) > -0.833;
+}
+/** Clear or fair sky shows a moon when the sun is down and a sun when it is up, whatever the source said. */
+export function dayNightCond(cond, daylight) {
+  if (daylight === false && (cond === "sun" || cond === "part")) return "moon";
+  if (daylight === true && cond === "moon") return "sun";
+  return cond;
+}
 /** MET Norway symbol_code (e.g. "lightrainshowers_day") -> internal condition. */
 export function metCond(symbol) {
   if (typeof symbol !== "string") return null;
