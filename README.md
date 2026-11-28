@@ -10,7 +10,7 @@ Tio dagars väder – och med ett svep samma vy för förra veckan eller förra 
 - **Tidslinjen** längst ner visar bara datum. Dra i den för att bläddra; listan följer direkt.
   Snabbknapparna: Nu, Förra veckan, Förra julen, Midsommar, Ett år sedan.
 - **Tryck på en dag** för timme-för-timme (alla 24 timmar), is på sjön, snödjup ("Vit jul?") och skillnad mot det normala.
-- **Pokalen uppe till höger** visar rekord för orten sedan 1940: varmaste, kallaste, regnigaste, snöigaste och blåsigaste dagen och vitaste julafton. Tryck på en rad för att resa till den dagen.
+- **Den lilla pokalen ovanför listan, till höger,** visar rekord för orten sedan 1940: varmaste, kallaste, regnigaste, snöigaste och blåsigaste dagen och vitaste julafton. Tryck på en rad för att resa till den dagen.
 - **Tryck på ortnamnet** för att söka ort, spara favoriter, använda din position eller byta tema.
 
 Om en datakälla är nere fortsätter appen med nästa: Open-Meteo → MET Norway → sparad ögonblicksbild → det som finns sparat i telefonen. En liten rad överst säger när du ser reserv- eller sparad data.

@@ -27,7 +27,7 @@ export function renderCategory(cat, list, { today, busy }) {
     items.length ? h("ol", { class: "rlist" }, items) : h("p", { class: "note left" }, empty));
 }
 
-export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, onPick }) {
+export function createRecordsPanel({ getPlace, getView, today, onOpen, onClose, onRetry, onPick }) {
   const sheet = $("recSheet");
   let lastFocus = null;
   function render() {
@@ -55,6 +55,7 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, 
     $("recBack").focus({ preventScroll: true });
   }
   function close({ restoreFocus = true } = {}) {
+    if (isOpen()) onClose();
     sheet.classList.remove("open");
     sheet.setAttribute("aria-hidden", "true");
     if (restoreFocus) lastFocus?.focus?.({ preventScroll: true });

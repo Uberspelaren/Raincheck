@@ -45,9 +45,12 @@ a{color:var(--accent)}
 .when .rel{font-size:13px;color:var(--muted);display:block}
 .when .rel.past{color:var(--past)}
 .when .span{font-size:15px;font-weight:600}
-/* the way to the records: small and quiet, out of the way of the ten days */
-.recbtn{flex:0 0 auto;align-self:center;width:30px;height:30px;margin-left:-4px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--muted);cursor:pointer;display:grid;place-items:center}
-.recbtn svg{width:17px;height:17px}
+/* the way to the records: a small, quiet icon at the right end of the status line, so the header stays as approved.
+   It overhangs the line by a few px (negative margins) so the line, and with it the ten rows, keeps its height. */
+.subline{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-width:0}
+.subline .status{flex:1 1 auto;min-width:0}
+.recbtn{flex:0 0 auto;width:26px;height:26px;margin:-5px 2px -5px 0;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.recbtn svg{width:15px;height:15px}
 .recbtn:active{transform:scale(.95)}
 
 /* degraded-state line: small, never blocking */

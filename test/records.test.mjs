@@ -59,9 +59,9 @@ test("summarizeChunk: hostile or broken answers are rejected or clamped", () => 
     rain_sum: [-5, 3, 0, 0, 0], snowfall_sum: [0, 0, 0, 0, 0], snow_depth_max: [0, 0, 5, 5, 0.5], wind_gusts_10m_max: [10, 12, 0, 0, 3],
   } }, from, to);
   assert.equal(r.days, 2 + 1, "out-of-range and malformed dates are dropped");
-  assert.equal(r.lists.warm[0].v, 60, "clamped to the limit");
+  assert.equal(r.lists.warm[0].v, 25, "an impossible 1e9 is dropped, not clamped into a record");
   assert.deepEqual(r.lists.xmas, [{ n: dayNum("2000-12-24"), v: 50 }]);
-  assert.deepEqual(r.lists.rain.map((e) => e.v), [3], "negative rain clamps to 0 and is not a record");
+  assert.deepEqual(r.lists.rain.map((e) => e.v), [3], "negative rain is dropped");
 });
 
 test("cleanRecords: stored data is re-validated", () => {
@@ -85,10 +85,11 @@ test("chunkStale: complete chunks are never fetched again; the open one weekly",
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS + 1), true);
 });
 
-async function make({ fail = () => null, cache = new MemoryCache(), now = FIXTURE_NOW, calls = [] } = {}) {
+async function make({ fail = () => null, cache = new MemoryCache(), now = FIXTURE_NOW, calls = [], pace = 0 } = {}) {
   const net = createNet({ fetchImpl: mockFetch(fail, calls), timeoutMs: 30, retryDelayMs: 1 });
   let t = now;
   const data = new WeatherData({ cache, net, now: () => t });
+  data.recordsPaceMs = pace;
   const events = [];
   data.onChange = (what) => events.push(what);
   await data.setPlace(STOCKHOLM);
@@ -186,13 +187,68 @@ test("ensureRecords: a broken cache is survived", async () => {
   assert.equal(v.complete, true);
 });
 
-test("ensureRecords: switching place mid-fetch drops the old place's answer", async () => {
-  const { data } = await make();
-  const p = data.ensureRecords();
+test("ensureRecords: switching place mid-fetch drops the old answer and never runs two fetches for the new place", async () => {
+  const { data, calls } = await make({ pace: 5 });
+  const a = data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 1));
   const other = { ...STOCKHOLM, id: "57.71,11.97", name: "Göteborg", lat: 57.71, lon: 11.97 };
   await data.setPlace(other);
-  await p;
-  assert.equal(data.records, null, "nothing from Stockholm shown for Göteborg");
+  assert.equal(data.records, null);
+  const b1 = data.ensureRecords();
+  const views = [];
+  data.onChange = (w) => { if (w === "records") views.push(data.records); };
+  assert.equal(await a, null, "Stockholm's run gives nothing to Göteborg");
+  const b2 = data.ensureRecords(); // the sheet is reopened while B runs: same run, not a second one
+  assert.equal(b1, b2);
+  await b2;
+  const forB = calls.filter((u) => isRecords(u) && u.includes("latitude=57.7100"));
+  assert.equal(forB.length, 18);
+  assert.equal(new Set(forB).size, 18, "each chunk once");
+  assert.ok(views.every((v) => v === null || v.fromYear !== undefined));
+});
+
+test("ensureRecords: chunks are paced, capped per hour, and stop when the sheet closes", async () => {
+  const { data, calls, setNow } = await make({ pace: 20 });
+  const t0 = Date.now();
+  const p = data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 50)); // about three chunks
+  data.stopRecords();
+  const v = await p;
+  const sent = calls.filter(isRecords).length;
+  assert.ok(sent >= 2 && sent <= 4, `paced: ${sent} chunks in ~50 ms at 20 ms each`);
+  assert.ok(Date.now() - t0 >= 20);
+  assert.equal(v.busy, false);
+  assert.equal(v.retry, false, "closing is not a failure");
+
+  // reopened: carries on with the missing chunks only, up to 24 an hour across places
+  data.recordsPaceMs = 0;
+  const v2 = await data.ensureRecords();
+  assert.equal(calls.filter(isRecords).length, 18);
+  assert.equal(v2.complete, true);
+  const other = { ...STOCKHOLM, id: "57.71,11.97", name: "Göteborg", lat: 57.71, lon: 11.97 };
+  await data.setPlace(other);
+  const v3 = await data.ensureRecords();
+  assert.equal(calls.filter(isRecords).length, 24, "the hourly cap holds across places");
+  assert.match(v3.text, /hämtas om en stund/);
+  setNow(FIXTURE_NOW + 3600e3 + 1);
+  const v4 = await data.ensureRecords();
+  assert.equal(v4.complete, true);
+});
+
+test("summarizeChunk: a record next to a chunk border survives the spacing on both sides", () => {
+  const T = (iso, v) => [iso, v];
+  const doc = (rows) => ({ daily: { time: rows.map((r) => r[0]), temperature_2m_min: rows.map((r) => r[1]) } });
+  // chunk 1975-79 ends 31 Dec 1979 at -25 (and 26 Dec at -24); chunk 1980-84 opens 3 Jan 1980 at -26
+  const a = summarizeChunk(doc([T("1979-12-26", -24), T("1979-12-31", -25), T("1979-06-01", 10)]), dayNum("1975-01-01"), dayNum("1979-12-31"));
+  const b = summarizeChunk(doc([T("1980-01-03", -26), T("1980-06-01", 10)]), dayNum("1980-01-01"), dayNum("1984-12-31"));
+  const top = pickTop([...a.lists.cold, ...b.lists.cold], cat("cold"), 2);
+  assert.deepEqual(top.map((e) => isoOf(e.n)), ["1980-01-03", "1979-12-26"]);
+});
+
+test("open chunk with no values yet (new five-year block): stored as empty, not an error", async () => {
+  // 2030-01-03: the new block 2030-.. covers no archived day yet
+  const r = summarizeChunk({ daily: { time: ["2029-12-28"], temperature_2m_max: [null] } }, dayNum("2029-12-28"), dayNum("2029-12-28"));
+  assert.equal(r.days, 0);
 });
 
 test("recordsView: nothing stored -> empty lists, no years", () => {

@@ -249,6 +249,7 @@ async function boot() {
   const records = createRecordsPanel({
     getPlace: () => place, getView: () => data.records, today: () => today,
     onOpen: () => data.ensureRecords(),
+    onClose: () => data.stopRecords(),
     onRetry: () => data.ensureRecords({ force: true }),
     onPick(n) {
       if (detail !== null) closeDetail();

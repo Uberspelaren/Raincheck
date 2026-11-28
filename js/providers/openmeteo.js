@@ -110,6 +110,7 @@ export async function recordsChunk(net, place, chunk) {
   if (json && typeof json === "object" && json.error) throw invalid("api error: " + cleanText(String(json.reason || ""), 120));
   const r = summarizeChunk(json, chunk.from, chunk.to);
   if (!r) throw invalid("no usable record days");
+  if (!r.days && chunk.complete) throw invalid("no record values"); // a finished block must have data; a new one may not yet
   return r;
 }
 

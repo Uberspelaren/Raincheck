@@ -13,6 +13,12 @@ export const TOP_N = 5;
 export const MIN_GAP_DAYS = 7;
 /** Candidates kept per chunk and category: enough for TOP_N after spacing across chunk borders. */
 const KEEP = 12;
+const EDGE_KEEP = 6;
+/** A number inside [lo, hi], else null. */
+function strict(x, lo, hi) {
+  const v = num(x, -Infinity, Infinity);
+  return v !== null && v >= lo && v <= hi ? v : null;
+}
 /** The open (current) chunk is fetched again when its stored copy is this old. */
 export const OPEN_CHUNK_TTL_MS = 7 * 864e5;
 export const RECORDS_DAILY = "temperature_2m_max,temperature_2m_min,rain_sum,snowfall_sum,snow_depth_max,wind_gusts_10m_max";
@@ -55,7 +61,9 @@ export function pickTop(entries, cat, n = TOP_N) {
 
 /**
  * Reduce one archive answer (daily values) to candidate lists per category.
- * Untrusted input: shapes checked, numbers clamped, days outside [from, to] dropped. Returns null if unusable.
+ * Untrusted input: shapes checked; values outside the plausible range and days outside [from, to] are dropped
+ * (not clamped: a clamped value would invent a record). Returns null when the answer has no usable shape;
+ * { days: 0 } when it has dates but no values (ERA5's newest days can still be empty).
  */
 export function summarizeChunk(json, from, to) {
   if (!json || typeof json !== "object" || Array.isArray(json) || json.error) return null;
@@ -77,7 +85,7 @@ export function summarizeChunk(json, from, to) {
       if (c.only && !c.only(n)) continue;
       let raw = src[c.field][i];
       if (c.field === "depth" && raw !== null && raw !== undefined) raw = Number(raw) * 100; // metres -> cm
-      const v = num(raw, ...c.limit);
+      const v = strict(raw, ...c.limit);
       if (v === null) continue;
       any = true;
       if (c.min !== undefined && v < c.min) continue;
@@ -85,9 +93,15 @@ export function summarizeChunk(json, from, to) {
     }
     if (any) { days++; last = last === null ? n : Math.max(last, n); }
   }
-  if (!days) return null;
   const lists = {};
-  for (const c of CATS) lists[c.id] = pickTop(cand[c.id], c, KEEP);
+  for (const c of CATS) {
+    const spaced = pickTop(cand[c.id], c, KEEP);
+    // near the chunk's edges, keep the best unspaced days too: a neighbour across the border may beat the day
+    // that suppressed them here, and the final spacing over all chunks must still be able to pick them
+    const edge = cand[c.id].filter((e) => (e.n - from < MIN_GAP_DAYS || to - e.n < MIN_GAP_DAYS) && !spaced.includes(e));
+    edge.sort((a, b) => c.dir * (b.v - a.v));
+    lists[c.id] = [...spaced, ...edge.slice(0, EDGE_KEEP)];
+  }
   return { lists, days, last };
 }
 
@@ -99,14 +113,14 @@ export function cleanRecords(obj) {
     if (!/^\d{4}$/.test(key) || !c || typeof c !== "object") continue;
     const lists = {};
     for (const cat of CATS) {
-      const l = Array.isArray(c.lists?.[cat.id]) ? c.lists[cat.id].slice(0, KEEP) : [];
+      const l = Array.isArray(c.lists?.[cat.id]) ? c.lists[cat.id].slice(0, KEEP + EDGE_KEEP) : [];
       lists[cat.id] = l
-        .map((e) => ({ n: num(e?.n, START_N, 200000), v: num(e?.v, ...cat.limit) }))
+        .map((e) => ({ n: strict(e?.n, START_N, 200000), v: strict(e?.v, ...cat.limit) }))
         .filter((e) => e.n !== null && e.v !== null && Number.isInteger(e.n));
     }
     chunks[key] = {
       lists,
-      last: num(c.last, START_N, 200000),
+      last: strict(c.last, START_N, 200000),
       at: num(c.at, 0, 1e14) ?? 0,
       complete: c.complete === true,
       days: num(c.days, 0, 4000) ?? 0,

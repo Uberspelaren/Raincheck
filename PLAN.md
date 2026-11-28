@@ -28,7 +28,7 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 
 ### Records ("Rekord", Henrik 2026-11-28)
 - Henrik: "en liten symbol då man kan se typ en topplista, varmaste/kallaste dagen. Snöigaste dagen regnigaste. Vitaste julen etc … man kan klicka och åka till det datumet … viktigt att dessa grejer ligger lite 'under' det man möter först."
-- A small, quiet trophy button at the right end of the header opens a sheet over everything (like the place panel). Nothing else on the main screen changes.
+- A small, quiet trophy button at the right end of the status line (between the header and the list; the header itself is unchanged) opens a sheet over everything (like the place panel). Nothing else on the main screen changes.
 - Six compact lists, five entries each: Varmaste dagen (daily max), Kallaste dagen (daily min), Regnigaste dagen (rain), Snöigaste dagen (new snow), Vitaste julafton (snow depth on 24 Dec), Blåsigaste dagen (gusts). One entry per weather event: entries in a list are at least 7 days apart.
 - Rows are a little taller than the hourly table's: rank, value, date, "N år sedan". A tap closes the sheet, puts that day on top of the list and opens its day view.
 - Range: 1940 (ERA5's first year) to about a week ago, from the Open-Meteo archive (daily values; see *Data*). The sheet says which years it covers and that it is model data.

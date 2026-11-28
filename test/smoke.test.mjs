@@ -138,6 +138,7 @@ test("swipes: short = 7 days, long right = previous julafton, long left = today"
   assert.match(await page.textContent("#rel"), /Julafton/);
   await waitRows(page); // archive months come from fixtures
   await page.screenshot({ path: path.join(OUT, "julafton.png") });
+  assert.ok(await page.$eval("#placeName", (e) => e.scrollWidth <= e.clientWidth), "the place name is not cut on a span across new year");
 
   // the ribbon: a scrub moves the ten days within a frame, no smooth scrolling (3 px per day)
   await page.evaluate(() => { document.getElementById("ribbon").scrollLeft += 3 * 30; });
@@ -196,9 +197,12 @@ test("records: a small button in the header opens the top lists; a tap travels t
     const b = await page.locator("#recBtn").boundingBox();
     const days = await page.locator("#days").boundingBox();
     assert.ok(b.width <= 32 && b.height <= 32, "a small symbol");
-    assert.ok(b.y + b.height <= days.y, "above the day list, in the header");
+    assert.ok(b.y + b.height <= days.y, "above the day list");
+    const top = await page.locator(".top").boundingBox();
+    assert.ok(b.y >= top.y + top.height, "not in the header: the header stays as approved");
     assert.equal(await page.$eval("#recSheet", (s) => getComputedStyle(s).visibility), "hidden", "nothing of it on the main screen");
 
+    await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; }); // the app paces chunks 20 s apart
     await page.click("#recBtn");
     await page.waitForFunction(() => document.querySelectorAll("#recs .rrow").length === 30, null, { timeout: 8000 });
     await page.waitForTimeout(400); // slide-in
@@ -238,6 +242,7 @@ test("records: archive down -> a Swedish notice and a retry, never an empty shee
   const { ctx, page, errors } = await newPage({ mode: { "archive-api.open-meteo.com": "500" } });
   await page.goto(srv.url);
   await waitRows(page);
+  await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
   await page.click("#recBtn");
   await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 8000 });
   assert.equal(await page.isVisible("#recRetry"), true);

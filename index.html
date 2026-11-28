@@ -34,9 +34,11 @@
   <header class="top">
     <button class="place" id="placeBtn" aria-label="Byt plats"><small id="region">Sverige</small><b id="placeName">Stockholm</b></button>
     <div class="when"><span class="rel" id="rel">Prognos</span><span class="span mono" id="span">–</span></div>
-    <button class="recbtn" id="recBtn" type="button" aria-label="Rekord: varmaste, kallaste, snöigaste dagen…" title="Rekord"><svg aria-hidden="true"><use href="#i-rec"/></svg></button>
   </header>
-  <p class="status empty" id="status" role="status"><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+  <div class="subline">
+    <p class="status empty" id="status" role="status"><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+    <button class="recbtn" id="recBtn" type="button" aria-label="Rekord: varmaste, kallaste, snöigaste dagen…" title="Rekord"><svg aria-hidden="true"><use href="#i-rec"/></svg></button>
+  </div>
 
   <section class="days" id="days" aria-label="Tio dagar. Svep åt höger för att gå bakåt i tiden.">
     <div class="colhead" aria-hidden="true"><span>Dag</span><span></span><span>Max / min</span><span>Nederb.</span><span>Vind</span></div>
