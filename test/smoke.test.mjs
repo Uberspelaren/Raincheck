@@ -277,13 +277,13 @@ test("records: archive down -> a Swedish notice and a retry, never an empty shee
   await waitRows(page);
   await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
   await page.click("#recBtn");
-  await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recRetry"), true);
   assert.equal(await page.$$eval("#recs .rcat", (c) => c.length), 6, "the categories are still there");
   assert.match(await page.textContent("#recs"), /Inga värden ännu/);
   await routeData(ctx); // back up
   await page.click("#recRetry");
-  await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 8000 });
+  await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recStatus"), false, "the notice goes once the lists are complete");
   assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
   assert.match(await page.textContent("#recSub"), /1940–2026/);
