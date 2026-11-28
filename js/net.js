@@ -12,12 +12,13 @@ export class FetchError extends Error {
 }
 
 const MAX_BYTES = 5_000_000;
+const MAX_TEXT_BYTES = 12_000_000; // SMHI station archives as CSV
 
 export function createNet({ fetchImpl = globalThis.fetch?.bind(globalThis), timeoutMs = 8000, retryDelayMs = 700, cooldownMs = 15 * 60e3, now = () => Date.now(), headers = {} } = {}) {
   const cooldown = new Map(); // host -> until (ms)
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function once(url) {
+  async function once(url, asText = false) {
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
     let timer;
     const timeout = new Promise((_, rej) => {
@@ -38,7 +39,8 @@ export function createNet({ fetchImpl = globalThis.fetch?.bind(globalThis), time
         if (e instanceof FetchError) throw e;
         throw new FetchError("network", e?.message || "body read failed");
       }
-      if (text.length > MAX_BYTES) throw new FetchError("invalid", "response too large");
+      if (text.length > (asText ? MAX_TEXT_BYTES : MAX_BYTES)) throw new FetchError("invalid", "response too large");
+      if (asText) return text;
       try { return JSON.parse(text); } catch { throw new FetchError("invalid", "invalid JSON"); }
     } finally {
       clearTimeout(timer);
@@ -46,13 +48,13 @@ export function createNet({ fetchImpl = globalThis.fetch?.bind(globalThis), time
   }
 
   /** GET JSON. Retries once on timeout, network error and 5xx. Never on 429, 4xx or invalid JSON. */
-  async function getJSON(url) {
+  async function getJSON(url, asText = false) {
     const host = new URL(url, "http://x/").host;
     const until = cooldown.get(host);
     if (until && until > now()) throw new FetchError("cooldown", `${host} rate limited, cooling down`, 429);
     for (let attempt = 0; ; attempt++) {
       try {
-        return await once(url);
+        return await once(url, asText);
       } catch (e) {
         if (e.kind === "rate") { cooldown.set(host, now() + cooldownMs); throw e; }
         const transient = e.kind === "timeout" || e.kind === "network" || (e.kind === "http" && e.status >= 500);
@@ -61,5 +63,7 @@ export function createNet({ fetchImpl = globalThis.fetch?.bind(globalThis), time
       }
     }
   }
-  return { getJSON, cooldown };
+  /** GET text (CSV), same timeout and retry rules. */
+  const getText = (url) => getJSON(url, true);
+  return { getJSON, getText, cooldown };
 }

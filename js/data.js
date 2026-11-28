@@ -8,6 +8,7 @@ import { hasData, localParts, mergeDay, monthsBetween, todayIn, validTimeZone, M
 import * as om from "./providers/openmeteo.js";
 import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
+import { StationLayer, overlayStation } from "./stations.js";
 
 export const FORECAST_TTL_MS = 3600e3;
 export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
@@ -22,6 +23,7 @@ export class WeatherData {
     this.onChange = () => {};
     this.status = { layer: "init", text: null, at: 0 };
     this.history = { text: null, busy: false };
+    this.stations = new StationLayer({ net, cache, now, base, log, ...(providers.smhi ? { providers: providers.smhi } : {}) });
   }
 
   async safe(fn, fallback = null) {
@@ -46,12 +48,26 @@ export class WeatherData {
     if (!this.tz) {
       try { const b = Intl.DateTimeFormat().resolvedOptions().timeZone; if (validTimeZone(b)) this.tz = b; } catch { /* keep offset */ }
     }
+    this.stations.setPlace(place, this.tz);
   }
 
-  today() { return todayIn(this.now(), this.tz, this.offset); }
+  today() {
+    const ms = this.now();
+    const c = this._todayCache;
+    if (c && c.tz === this.tz && Math.abs(ms - c.ms) < 1000) return c.n;
+    const n = todayIn(ms, this.tz, this.offset);
+    this._todayCache = { ms, tz: this.tz, n };
+    return n;
+  }
   currentHour() { return localParts(this.now(), this.tz, this.offset).hour; }
-  day(n) { return this.days.get(n); }
-  getDay = (n) => this.days.get(n);
+  /** The model day, with measured station values laid over it for past days. */
+  day(n) {
+    const d = this.days.get(n);
+    const t = this.today();
+    if (n >= t) return d;
+    return overlayStation(d, n, this.stations.dayFields(n, t));
+  }
+  getDay = (n) => this.day(n);
 
   /** Merge days into memory and the cache. Returns how many changed. */
   async apply(days) {
@@ -74,7 +90,7 @@ export class WeatherData {
   }
 
   setTz(timezone, offset) {
-    if (validTimeZone(timezone) && timezone !== this.tz) this.tz = timezone;
+    if (validTimeZone(timezone) && timezone !== this.tz) { this.tz = timezone; this.stations.setTz(timezone); }
     if (Number.isFinite(offset)) this.offset = offset;
     this.safe(() => this.cache.setMeta(this.place.id, "tz", { timezone: this.tz, offset: this.offset }));
   }
@@ -186,8 +202,28 @@ export class WeatherData {
     return this._inflight;
   }
 
-  /** Make sure days [from, to] are loaded; fetch archive months lazily. Never rejects. */
+  /** Model history, then measured station values over it. Never rejects. */
   async ensureHistory(from, to) {
+    await this.ensureModelHistory(from, to);
+    const place = this.place;
+    try {
+      const changed = await this.stations.ensure(from, to, this.today());
+      if (changed && this.place === place) this.onChange("days");
+    } catch (e) { this.log("stations", e); }
+  }
+
+  /** Latest station reading near the place ("just nu"), or null. Never rejects. */
+  async observeNow() {
+    try {
+      const before = this.stations.obs;
+      const o = await this.stations.observeNow();
+      if (JSON.stringify(o) !== JSON.stringify(before)) this.onChange("days");
+      return o;
+    } catch (e) { this.log("now", e); return null; }
+  }
+
+  /** Make sure days [from, to] are loaded; fetch archive months lazily. Never rejects. */
+  async ensureModelHistory(from, to) {
     const place = this.place;
     const today = this.today();
     to = Math.min(to, today + 10);

@@ -4,6 +4,8 @@ The reviewer goes through every point for each pull request and reports pass / f
 
 ## 1. Matches the approved UI (`docs/mockup-v3.html`)
 - Ten day rows fit at 390 × 720 with the dock, no page scroll.
+- The day list scrolls vertically: exactly ten rows in view, one row = one day (snapped, native momentum), the top row is the anchor and the header, needle and chips follow; virtual rendering; programmatic jumps are instant.
+- The ribbon is the coarse control (about 3 px per day) and moves the list live.
 - Short swipe = 7 days, long swipe = previous julafton, left swipe forward; drag label and meter shown.
 - Date ribbon shows only dates, no rectangle, follows instantly.
 - Day view: all 24 hourly rows visible before scrolling at 390 × 720; columns Tid, Väder, Temp., Nedb. mm, Vind (byar) m/s with arrow.

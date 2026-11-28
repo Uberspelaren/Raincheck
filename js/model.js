@@ -36,17 +36,27 @@ export function isoOf(n) {
 }
 export const START_N = dayNum(START_ISO);
 
+const FORMATTERS = new Map(); // tz -> Intl.DateTimeFormat (creating one is slow)
+const VALID_TZ = new Map();
 export function validTimeZone(tz) {
   if (typeof tz !== "string" || !/^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+){0,2}$|^UTC$|^GMT$/.test(tz)) return false;
-  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+  if (VALID_TZ.has(tz)) return VALID_TZ.get(tz);
+  let ok;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); ok = true; } catch { ok = false; }
+  if (VALID_TZ.size < 100) VALID_TZ.set(tz, ok);
+  return ok;
 }
 
 /** Local calendar date and hour at instant `ms` in `tz` (IANA). Falls back to a fixed UTC offset. */
 export function localParts(ms, tz, offsetSeconds = 0) {
   if (tz && validTimeZone(tz)) {
-    const f = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    });
+    let f = FORMATTERS.get(tz);
+    if (!f) {
+      f = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      });
+      FORMATTERS.set(tz, f);
+    }
     const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
     const iso = `${p.year}-${p.month}-${p.day}`;
     return { iso, n: dayNum(iso), hour: +p.hour % 24, minute: +p.minute };
@@ -112,6 +122,15 @@ export function shortStr(n, today, withYear) {
   const d = dt(n);
   const y = d.getUTCFullYear();
   return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}${withYear || y !== dt(today).getUTCFullYear() ? " " + y : ""}`;
+}
+/** "17 – 26 dec 2025", "28 nov – 7 dec", "24 dec 2025 – 2 jan 2026": the year once, only when not this year. */
+export function spanStr(a, b, today) {
+  const A = dt(a), B = dt(b), ty = dt(today).getUTCFullYear();
+  const yA = A.getUTCFullYear(), yB = B.getUTCFullYear();
+  const end = `${B.getUTCDate()} ${MON[B.getUTCMonth()]}${yB !== ty || yA !== yB ? " " + yB : ""}`;
+  if (yA !== yB) return `${A.getUTCDate()} ${MON[A.getUTCMonth()]} ${yA} – ${end}`;
+  if (A.getUTCMonth() === B.getUTCMonth()) return `${A.getUTCDate()} – ${end}`;
+  return `${A.getUTCDate()} ${MON[A.getUTCMonth()]} – ${end}`;
 }
 export function dayName(n, today) {
   if (n === today) return "Idag";

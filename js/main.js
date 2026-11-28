@@ -1,11 +1,11 @@
 // Wiring: state, swipe, keyboard, quick chips, ribbon, day sheet, place.
-import { SPAN, dt, headerLabel, landmarkAt, makeNav, previousLandmark, rel, shortStr, yearBefore } from "./model.js";
+import { SPAN, dt, spanStr, headerLabel, landmarkAt, makeNav, previousLandmark, rel, shortStr, yearBefore } from "./model.js";
 import { createNet } from "./net.js";
 import { openCache } from "./cache.js";
 import { WeatherData } from "./data.js";
 import { geocode } from "./providers/openmeteo.js";
 import { $, h, replace } from "./ui/dom.js";
-import { renderRows } from "./ui/list.js";
+import { createDayList } from "./ui/list.js";
 import { renderDetail } from "./ui/sheet.js";
 import { createRibbon } from "./ui/ribbon.js";
 import { applyTheme, createPlacePanel, geolocateOnce, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
@@ -25,14 +25,19 @@ async function boot() {
   let today = data.today(), nav = makeNav(today), anchor = today, detail = null;
   const focusDay = () => (detail !== null ? detail : anchor);
 
+  /** The local date changed (midnight, or the app resumed the next day): move "today" and keep the list on the anchor. */
   function refreshToday() {
     const t = data.today();
-    if (t !== today) {
-      if (anchor === today) anchor = t;
-      today = t; nav = makeNav(today);
-      anchor = nav.clampA(anchor);
-      ribbon.layout();
-    }
+    if (t === today) return false;
+    if (anchor === today) anchor = t;
+    today = t; nav = makeNav(today);
+    anchor = nav.clampA(anchor);
+    ribbon.layout(); list.layout();
+    // the top row must follow the anchor, or the next scroll event would read yesterday back as the anchor
+    list.scrollTo(anchor);
+    ribbon.syncTo(focusDay());
+    renderHeader(); renderQuick();
+    return true;
   }
 
   /* ---------- render ---------- */
@@ -40,7 +45,7 @@ async function boot() {
     $("placeName").textContent = place.name;
     $("region").textContent = place.region || "Plats";
     const last = anchor + SPAN - 1;
-    $("span").textContent = `${shortStr(anchor, today)} – ${shortStr(last, today)}`;
+    $("span").textContent = spanStr(anchor, last, today);
     const hl = headerLabel(anchor, today);
     $("rel").textContent = hl.text;
     $("rel").classList.toggle("past", hl.past);
@@ -49,15 +54,16 @@ async function boot() {
     const s = data.status, hist = data.history;
     const text = s.text || hist.text;
     const el = $("status");
-    el.hidden = !text;
+    el.classList.toggle("empty", !text); // keeps its line, so the rows never change size when it comes and goes
     $("statusText").textContent = text || "";
     el.classList.toggle("pending", !!(s.text ? s.pending : hist.busy));
     $("retry").hidden = !(s.text ? s.retry : hist.retry);
   }
-  function renderList() { renderRows($("rows"), { anchor, today, getDay: data.getDay }); renderHeader(); }
+  /** Data or day changed: put the anchor on top and redraw the rows in view. */
+  function renderList() { list.scrollTo(anchor); list.refresh(); renderHeader(); }
   function renderOpenDay() {
     if (detail === null) return;
-    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end });
+    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end, obs: data.stations.obs });
   }
   function renderQuick() {
     const jul = previousLandmark("jul", today), mid = previousLandmark("midsommar", today);
@@ -79,7 +85,7 @@ async function boot() {
     rafRender = requestAnimationFrame(() => {
       rafRender = 0;
       refreshToday();
-      renderList(); renderOpenDay(); renderStatus();
+      list.refresh(); renderHeader(); renderOpenDay(); renderStatus(); // never moves the scroll position
     });
   };
 
@@ -87,6 +93,7 @@ async function boot() {
   let needTimer = 0;
   function needData() {
     clearTimeout(needTimer);
+    if (detail !== null && detail === today) data.observeNow(); // "just nu" from the nearest station
     needTimer = setTimeout(async () => {
       await data.ensureHistory(anchor - 1, anchor + SPAN);
       if (detail !== null) await data.ensureHistory(detail - 45, detail);
@@ -183,6 +190,8 @@ async function boot() {
       if (e.key === "ArrowRight") stepDetail(1);
       return;
     }
+    if (e.key === "ArrowUp") { e.preventDefault(); go(anchor - 1); }
+    if (e.key === "ArrowDown") { e.preventDefault(); go(anchor + 1); }
     if (e.key === "ArrowLeft") { e.preventDefault(); go(e.shiftKey ? nav.big(anchor, -1) : nav.small(anchor, -1)); }
     if (e.key === "ArrowRight") { e.preventDefault(); go(e.shiftKey ? nav.big(anchor, 1) : nav.small(anchor, 1)); }
   });
@@ -198,11 +207,23 @@ async function boot() {
     onScrub(n) {
       if (detail !== null) {
         const d = nav.clampD(n);
-        if (d !== detail) { detail = d; if (detail < anchor || detail > anchor + SPAN - 1) anchor = nav.clampA(detail); renderList(); renderOpenDay(); renderQuick(); needData(); }
+        if (d !== detail) { detail = d; if (detail < anchor || detail > anchor + SPAN - 1) { anchor = nav.clampA(detail); list.scrollTo(anchor); } renderHeader(); renderOpenDay(); renderQuick(); needData(); }
       } else {
         const a = nav.clampA(n);
-        if (a !== anchor) { anchor = a; renderList(); renderQuick(); needData(); }
+        if (a !== anchor) { anchor = a; list.scrollTo(anchor); renderHeader(); renderQuick(); needData(); }
       }
+    },
+  });
+
+  /* ---------- the day list: vertical scroll = fine adjustment ---------- */
+  const list = createDayList({
+    scroller: $("rows"), inner: $("rowsIn"), getDay: (n) => data.getDay(n),
+    range: () => ({ start: nav.start, end: nav.end, today }),
+    onScroll(n) {
+      const a = nav.clampA(n);
+      if (a === anchor || detail !== null) return;
+      anchor = a;
+      renderHeader(); renderQuick(); ribbon.syncTo(anchor); needData();
     },
   });
 
@@ -213,7 +234,7 @@ async function boot() {
     refreshToday();
     today = data.today(); nav = makeNav(today); anchor = today;
     if (detail !== null) closeDetail();
-    ribbon.layout(); renderAll();
+    ribbon.layout(); list.layout(); renderAll();
     await data.refreshForecast();
     needData();
   }
@@ -226,8 +247,20 @@ async function boot() {
     document.documentElement.style.setProperty("--dock-h", $("dock").offsetHeight + "px");
     ribbon.layout();
     ribbon.syncTo(focusDay(), true);
+    list.layout();
+    list.scrollTo(anchor);
   }
   addEventListener("resize", layout);
+  // the status line comes and goes: the list box changes height, rows are re-sized so exactly ten fit
+  if (typeof ResizeObserver === "function") {
+    let lastH = 0;
+    new ResizeObserver(() => {
+      const hgt = $("rows").clientHeight;
+      if (Math.abs(hgt - lastH) < 0.5) return;
+      lastH = hgt;
+      list.layout(); list.scrollTo(anchor);
+    }).observe($("rows"));
+  }
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => ribbon.draw());
   new MutationObserver(() => ribbon.draw()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   document.fonts?.ready.then(() => ribbon.draw());
@@ -239,7 +272,7 @@ async function boot() {
   needData();
   if (firstRun) geolocateOnce((p) => switchPlace(p));
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshToday(); data.refreshForecast(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); } });
   // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
   setInterval(() => {
     const before = today;
@@ -253,7 +286,7 @@ async function boot() {
 boot().catch((e) => {
   console.error(e);
   const s = document.getElementById("status");
-  if (s) { s.hidden = false; document.getElementById("statusText").textContent = "Något gick fel vid start. Ladda om sidan."; }
+  if (s) { s.classList.remove("empty"); document.getElementById("statusText").textContent = "Något gick fel vid start. Ladda om sidan."; }
 });
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {

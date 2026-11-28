@@ -19,3 +19,14 @@ Built by hand in the same shape (Open-Meteo answered 429 by then):
 Derived:
 
 - `openmeteo-forecast-no-future.json` – the forecast fixture with every value from 2026-11-28 on set to `null`: a 200 that has history but no forecast.
+
+## smhi/
+
+Real SMHI metobs answers, fetched 2026-11-28:
+
+- `latest-hour-{1,3,4,21}.json`: all stations, latest hour (15:00 UTC). Tests that use them set the clock to 2026-11-28 15:20 UTC.
+- `98230-<p>-latest-months.json`: Stockholm-Observatoriekullen A, parameters 1, 2, 5, 8, 19, 20.
+- `98230-<p>-corrected-archive.csv`: the same station, daily parameters, cut to the header, the first 4 data rows and 2025-10-01..2026-07-31.
+- `parameter-<p>.json`: parameter metadata trimmed to stations near Stockholm; `stations.json` is the station list built from them by `scripts/smhi-stations.mjs`.
+
+Any other station id answers 404.

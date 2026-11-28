@@ -1,5 +1,6 @@
 # Every 3 hours: fetch forecast and recent history for the places in places.json and commit
 # data/snapshots/<slug>.json if it changed. The app reads it when the live sources fail.
+# About once a day (when the file is older than 20 h) it also rebuilds data/smhi-stations.json.
 # A failing source keeps the previous snapshot; this job never fails the deploy.
 name: Snapshot
 
@@ -33,13 +34,15 @@ jobs:
           node-version: 22
       - name: Fetch and validate
         run: node scripts/snapshot.mjs
+      - name: SMHI station list (rebuilt when older than 20 h)
+        run: node scripts/smhi-stations.mjs
       - name: Commit if changed
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          git add data/snapshots
+          git add data/snapshots data/smhi-stations.json
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No change"

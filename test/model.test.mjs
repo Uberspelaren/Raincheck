@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   dayNum, isoOf, localParts, todayIn, midsommarafton, landmarks, landmarkAt, previousLandmark, makeNav, frostStreak,
   iceEstimate, computeNormals, normalFor, insights, rel, fmt, deg, wmoCond, metCond, cleanDay, mergeDay, readSnapshot,
-  cleanPlace, yearBefore, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
+  cleanPlace, yearBefore, spanStr, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
 } from "../js/model.js";
 
 test("dayNum / isoOf round trip and reject impossible dates", () => {
@@ -144,6 +144,10 @@ test("Swedish formatting and relative dates", () => {
   assert.equal(headerLabel(dayNum("2025-12-24"), t).text, "Julafton · för 11 månader sedan");
   assert.equal(headerLabel(t, t).text, "Prognos 10 dagar");
   assert.equal(isoOf(yearBefore(dayNum("2028-02-29"))), "2027-02-28");
+  assert.equal(spanStr(dayNum("2026-11-28"), dayNum("2026-12-07"), t), "28 nov – 7 dec");
+  assert.equal(spanStr(dayNum("2025-12-17"), dayNum("2025-12-26"), t), "17 – 26 dec 2025");
+  assert.equal(spanStr(dayNum("2025-12-24"), dayNum("2026-01-02"), t), "24 dec 2025 – 2 jan 2026");
+  assert.equal(spanStr(dayNum("2026-12-30"), dayNum("2027-01-08"), t), "30 dec 2026 – 8 jan 2027");
   assert.deepEqual(monthsBetween(dayNum("2025-11-20"), dayNum("2026-01-03")), ["2025-11", "2025-12", "2026-01"]);
 });
 

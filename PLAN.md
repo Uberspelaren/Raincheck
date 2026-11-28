@@ -6,16 +6,17 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 
 ## What the app does
 
-### Main screen (fits one phone screen, no scrolling)
+### Main screen (fits one phone screen; the day list scrolls)
 - Place name on top, with the date span of the ten days shown and a relative label ("Prognos 10 dagar", "för 11 månader sedan").
-- Ten slim day rows: weekday (Idag / Imorgon / Mån…), date, weather icon, max and min temperature with a small colour bar, precipitation in mm, wind in m/s.
+- **The days are one continuous list that scrolls up and down** (Henrik, 2026-11-28: "jag måste kunna scrolla upp och ner på dagarna för finjusteringen"). Exactly ten rows are in view; scrolling snaps one row per day with native momentum. The top visible row is the first of the ten days: the header, the ribbon needle and the chips follow it live. Only the rows in view (plus a buffer) are rendered. The page itself never scrolls.
+- Ten slim day rows in view: weekday (Idag / Imorgon / Mån…), date, weather icon, max and min temperature with a small colour bar, precipitation in mm, wind in m/s.
 - Rows for past days (measured) have a purple left edge and tint; today has an accent edge. Holiday rows (julafton, nyårsafton, midsommarafton, valborg) get a purple dot and the name appears in the header.
 - **Swipe on the list**: finger to the right goes back in time. Short swipe = 7 days. Long swipe (past 42 % of the width, or a fast fling) = previous julafton. Finger to the left goes forward: short = 7 days, long = back to today. A label follows the finger and says where release will land; a thin meter shows the threshold.
-- Keyboard: ←/→ one week, Shift+←/→ the big jump.
+- Keyboard: ←/→ one week, Shift+←/→ the big jump, ↑/↓ one day.
 
 ### Date ribbon (docked at the bottom, always visible)
 - Only dates: day ticks, the day number on Mondays, month names, a marker for today, dots for holidays. No weather data in it. No rectangle.
-- A centre needle marks the first of the ten days. Dragging or flinging the ribbon updates the list live. It must feel instant: no smooth-scroll animations on programmatic moves, one render per animation frame.
+- The coarse control (about 3 px per day); scrolling the list is the fine one. A centre needle marks the first of the ten days. Dragging or flinging the ribbon updates the list live. It must feel instant: no smooth-scroll animations on programmatic moves, one render per animation frame.
 - Quick chips below: Nu, Förra veckan, Förra julen, Midsommar, Ett år sedan.
 
 ### Day view (tap a row)
@@ -40,9 +41,10 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 | History older than ~3 months | `archive-api.open-meteo.com/v1/archive` | ERA5-based, about 5 days behind; fetch by month, lazily, as the user travels |
 | Place search | `geocoding-api.open-meteo.com/v1/search` | |
 | Snow depth, wind gusts, direction | both APIs (`snow_depth`, `wind_gusts_10m`, `wind_direction_10m`) | |
+| Measured values, Sweden (past days and "just nu") | SMHI metobs `opendata-download-metobs.smhi.se/api/version/1.0` | Nearest station within 30 km per parameter (daily max 20, min 19, precipitation 5, snow depth 8, mean 2; hourly temperature 1). "Just nu" from `latest-hour` of all stations (params 1, 4, 21, 3), only if < 2 h old. History per station: `latest-months` JSON (~4 months), older days from `corrected-archive` CSV. Station list: same-origin `data/smhi-stations.json`, rebuilt daily by the snapshot job. Outside Sweden, no station nearby or SMHI down: the Open-Meteo / ERA5 model values stay |
 | "Normal" for a date | mean of the same calendar day over the last 30 years from the archive, fetched once per place and cached | |
 
-No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.
+No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28 for Open-Meteo and SMHI metobs). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.
 
 ## Resilience: the app keeps working when a source fails (Henrik's requirement)
 
