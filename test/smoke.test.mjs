@@ -187,6 +187,72 @@ test("tap a day: sheet with all 24 hourly rows visible above the dock", { skip }
   await ctx.close();
 });
 
+test("records: a small button in the header opens the top lists; a tap travels to the day", { skip }, async () => {
+  for (const scheme of ["light", "dark"]) {
+    const { ctx, page, errors } = await newPage({ colorScheme: scheme });
+    await page.goto(srv.url);
+    await waitRows(page);
+    // the button is small and stays out of the ten days
+    const b = await page.locator("#recBtn").boundingBox();
+    const days = await page.locator("#days").boundingBox();
+    assert.ok(b.width <= 32 && b.height <= 32, "a small symbol");
+    assert.ok(b.y + b.height <= days.y, "above the day list, in the header");
+    assert.equal(await page.$eval("#recSheet", (s) => getComputedStyle(s).visibility), "hidden", "nothing of it on the main screen");
+
+    await page.click("#recBtn");
+    await page.waitForFunction(() => document.querySelectorAll("#recs .rrow").length === 30, null, { timeout: 8000 });
+    await page.waitForTimeout(400); // slide-in
+    assert.match(await page.textContent("#recSub"), /1940–2026/);
+    const first = await page.$$eval("#recs .rcat", (cs) => cs.map((c) => [c.querySelector("h2").firstChild.textContent, c.querySelector(".rrow .rd")?.textContent]));
+    assert.deepEqual(first.map((x) => x[0]), ["Varmaste dagen", "Kallaste dagen", "Regnigaste dagen", "Snöigaste dagen", "Vitaste julafton", "Blåsigaste dagen"]);
+    assert.equal(first[0][1], "fre 8 aug 1975");
+    assert.equal(first[4][1], "mån 24 dec 2012");
+    const rowH = await page.$eval("#recs .rrow", (r) => r.getBoundingClientRect().height);
+    const hourH = 21;
+    assert.ok(rowH > hourH && rowH <= 36, `compact rows, a bit taller than the hourly table's: ${rowH}`);
+    assert.equal(await page.evaluate(() => document.getElementById("recSheet").scrollWidth <= innerWidth), true, "no sideways scroll");
+    await page.screenshot({ path: path.join(OUT, `records-${scheme}.png`) });
+
+    // Escape closes it and returns focus to the button
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "recBtn");
+    assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
+
+    // a tap on a record travels there: that day on top of the list and its day view open
+    await page.click("#recBtn");
+    await page.waitForTimeout(400);
+    await page.click(`#recs .rrow[data-n="${dayNum("2012-12-24")}"]`);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.__raincheck.detail), dayNum("2012-12-24"));
+    assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2012-12-24"));
+    assert.match(await page.textContent("#dh"), /Måndag 24 dec 2012/);
+    assert.equal(await page.$eval("#recSheet", (s) => s.classList.contains("open")), false);
+    await page.click("#back");
+    assert.equal((await visibleRows(page))[0].n, dayNum("2012-12-24"));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test("records: archive down -> a Swedish notice and a retry, never an empty sheet", { skip }, async () => {
+  const { ctx, page, errors } = await newPage({ mode: { "archive-api.open-meteo.com": "500" } });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.click("#recBtn");
+  await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 8000 });
+  assert.equal(await page.isVisible("#recRetry"), true);
+  assert.equal(await page.$$eval("#recs .rcat", (c) => c.length), 6, "the categories are still there");
+  assert.match(await page.textContent("#recs"), /Inga värden ännu/);
+  await routeData(ctx); // back up
+  await page.click("#recRetry");
+  await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 8000 });
+  assert.equal(await page.isVisible("#recStatus"), false, "the notice goes once the lists are complete");
+  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
+  assert.match(await page.textContent("#recSub"), /1940–2026/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("Open-Meteo down (429): forecast from MET Norway with a notice", { skip }, async () => {
   const { ctx, page } = await newPage({ mode: { "api.open-meteo.com": "429" } });
   await page.goto(srv.url);

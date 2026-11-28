@@ -1,6 +1,7 @@
 // Open-Meteo: forecast (with 92 past days), archive by month, 30-year normals, geocoding.
 // Every response is treated as untrusted: shapes are checked and every number clamped.
 import { FetchError } from "../net.js";
+import { RECORDS_DAILY, summarizeChunk } from "../records.js";
 import { cleanDay, cleanPlace, cleanText, computeNormals, dayNum, hasData, isoOf, num, wmoCond, monthRange, todayIn } from "../model.js";
 
 export const OM_FORECAST = "https://api.open-meteo.com/v1/forecast";
@@ -100,6 +101,16 @@ export async function archiveMonth(net, place, ym, today, now = Date.now()) {
 export async function archiveDaily(net, place, from, to, now = Date.now()) {
   const u = `${OM_ARCHIVE}?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}&start_date=${isoOf(from)}&end_date=${isoOf(to)}&daily=${DAILY}&wind_speed_unit=ms&timezone=auto`;
   return { ...parseOpenMeteo(await net.getJSON(u), "om-archive", now), source: "om-archive" };
+}
+
+/** Daily values over one records chunk (at most five years), reduced to top lists. See js/records.js. */
+export async function recordsChunk(net, place, chunk) {
+  const u = `${OM_ARCHIVE}?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}&start_date=${isoOf(chunk.from)}&end_date=${isoOf(chunk.to)}&daily=${RECORDS_DAILY}&wind_speed_unit=ms&timezone=auto`;
+  const json = await net.getJSON(u);
+  if (json && typeof json === "object" && json.error) throw invalid("api error: " + cleanText(String(json.reason || ""), 120));
+  const r = summarizeChunk(json, chunk.from, chunk.to);
+  if (!r) throw invalid("no usable record days");
+  return r;
 }
 
 /** Normal temperature per calendar day: mean daily temperature over the last 30 full years. */

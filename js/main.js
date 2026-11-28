@@ -7,6 +7,7 @@ import { geocode } from "./providers/openmeteo.js";
 import { $, h, replace } from "./ui/dom.js";
 import { createDayList } from "./ui/list.js";
 import { renderDetail } from "./ui/sheet.js";
+import { createRecordsPanel } from "./ui/records.js";
 import { createRibbon } from "./ui/ribbon.js";
 import { applyTheme, createPlacePanel, geolocateOnce, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
 
@@ -81,6 +82,7 @@ async function boot() {
   }
   let rafRender = 0;
   data.onChange = (what) => {
+    if (what === "records") { records.render(); return; }
     if (rafRender) return;
     rafRender = requestAnimationFrame(() => {
       rafRender = 0;
@@ -184,6 +186,7 @@ async function boot() {
   document.addEventListener("keydown", (e) => {
     if (e.target.closest && e.target.closest("input,textarea")) return;
     if (panel.isOpen()) { if (e.key === "Escape") panel.close(); return; }
+    if (records.isOpen()) { if (e.key === "Escape") records.close(); return; }
     if (detail !== null) {
       if (e.key === "Escape") closeDetail();
       if (e.key === "ArrowLeft") stepDetail(-1);
@@ -230,6 +233,7 @@ async function boot() {
   /* ---------- place ---------- */
   async function switchPlace(p) {
     place = p; savePlace(p);
+    records.close({ restoreFocus: false });
     await data.setPlace(p);
     refreshToday();
     today = data.today(); nav = makeNav(today); anchor = today;
@@ -240,6 +244,19 @@ async function boot() {
   }
   const panel = createPlacePanel({ getCurrent: () => place, onPick: switchPlace, search: (q) => geocode(net, q) });
   $("placeBtn").addEventListener("click", () => panel.open());
+
+  /* ---------- records: a top list per category; a tap travels to the day ---------- */
+  const records = createRecordsPanel({
+    getPlace: () => place, getView: () => data.records, today: () => today,
+    onOpen: () => data.ensureRecords(),
+    onRetry: () => data.ensureRecords({ force: true }),
+    onPick(n) {
+      if (detail !== null) closeDetail();
+      go(n);       // the day becomes the top row, like any other jump
+      openDetail(n);
+    },
+  });
+  $("recBtn").addEventListener("click", () => records.open());
   $("retry").addEventListener("click", async () => { await data.refreshForecast({ force: true }); needData(); });
 
   /* ---------- layout ---------- */

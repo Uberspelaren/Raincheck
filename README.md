@@ -10,6 +10,7 @@ Tio dagars väder – och med ett svep samma vy för förra veckan eller förra 
 - **Tidslinjen** längst ner visar bara datum. Dra i den för att bläddra; listan följer direkt.
   Snabbknapparna: Nu, Förra veckan, Förra julen, Midsommar, Ett år sedan.
 - **Tryck på en dag** för timme-för-timme (alla 24 timmar), is på sjön, snödjup ("Vit jul?") och skillnad mot det normala.
+- **Pokalen uppe till höger** visar rekord för orten sedan 1940: varmaste, kallaste, regnigaste, snöigaste och blåsigaste dagen och vitaste julafton. Tryck på en rad för att resa till den dagen.
 - **Tryck på ortnamnet** för att söka ort, spara favoriter, använda din position eller byta tema.
 
 Om en datakälla är nere fortsätter appen med nästa: Open-Meteo → MET Norway → sparad ögonblicksbild → det som finns sparat i telefonen. En liten rad överst säger när du ser reserv- eller sparad data.
@@ -42,10 +43,11 @@ Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429
 | `js/model.js` | pure: dates, landmarks, navigation, insights, ice, normals, validation, merge rules |
 | `js/net.js` | fetch with 8 s timeout, one retry with backoff, no retry on 429 (15 min cool-down per host) |
 | `js/providers/*.js` | Open-Meteo (forecast, archive, normals, geocoding), MET Norway, snapshot; all return the same day shape |
+| `js/records.js` | pure: records chunks, top lists (one entry per event), validation of stored lists |
 | `js/data.js` | the fallback chain and stale-while-revalidate; lays SMHI station values over past days |
 | `js/stations.js`, `js/providers/smhi.js` | SMHI station data: station list, "just nu", per-station history (lazy, cached forever) |
 | `js/cache.js` | IndexedDB (memory fallback when blocked) |
-| `js/ui/*.js` | list, ribbon, day sheet, place panel |
+| `js/ui/*.js` | list, ribbon, day sheet, place panel, records sheet |
 | `sw.js` | app shell offline, network first |
 | `scripts/snapshot.mjs` | the scheduled snapshot job; reuses the app's providers and validator |
 | `scripts/smhi-stations.mjs` | builds `data/smhi-stations.json` (all SMHI stations with their periods of record) |
@@ -56,7 +58,9 @@ Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429
 - **Open-Meteo** (primary): free for **non-commercial use only**, roughly 10 000 calls a day per IP, data
   CC BY 4.0 (attribution is in the place panel). A commercial use of this app needs an Open-Meteo API plan.
   Long archive ranges count as several calls; the app fetches history one month at a time, only for what is
-  on screen, and keeps it forever in IndexedDB.
+  on screen, and keeps it forever in IndexedDB. The records sheet is the heaviest user: 18 five-year daily
+  requests (up to about 2 300 counted calls) the first time it is opened for a place, then only the open
+  five-year block once a week.
 - **MET Norway** (fallback forecast): their [terms](https://api.met.no/doc/TermsOfService) require an
   identifying `User-Agent`. **A browser cannot set that header**, so requests from the app carry the
   browser's own User-Agent. To stay a good citizen the app only calls MET when Open-Meteo fails, and caches

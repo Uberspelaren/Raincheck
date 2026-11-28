@@ -42,6 +42,11 @@ export function fixtureFor(url) {
   if (u.host === "api.open-meteo.com") return { status: 200, body: fixture("openmeteo-forecast.json") };
   if (u.host === "archive-api.open-meteo.com") {
     if (!q.get("hourly") && q.get("daily") === "temperature_2m_mean") return { status: 200, body: fixture("openmeteo-normals.json") };
+    if (!q.get("hourly") && (q.get("daily") || "").includes("snow_depth_max")) { // records chunks
+      const doc = sliceOpenMeteo(fixture("openmeteo-records-stockholm.json"), q.get("start_date"), q.get("end_date"), false);
+      if (!doc.daily.time.length) return { status: 400, body: { error: true, reason: "no fixture for this range" } };
+      return { status: 200, body: doc };
+    }
     const start = q.get("start_date"), end = q.get("end_date");
     const doc = sliceOpenMeteo(archiveAll(), start, end, !!q.get("hourly"));
     if (!doc.daily.time.length) return { status: 400, body: { error: true, reason: "no fixture for this range" } };

@@ -3,17 +3,20 @@
 // Forecast:  cache (render at once) -> Open-Meteo -> MET Norway -> snapshot -> cache only.
 // History:   cache -> Open-Meteo archive by month (lazily) -> snapshot -> "–".
 // Normals:   cache -> snapshot -> Open-Meteo archive (30 years, once per place).
+// Records:   cache (shown at once) -> Open-Meteo archive in five-year chunks, newest first; a failure keeps what came before.
 // Nothing here throws to the UI: every outcome is a status with a Swedish line.
 import { hasData, localParts, mergeDay, monthsBetween, todayIn, validTimeZone, MON, cleanNormals } from "./model.js";
 import * as om from "./providers/openmeteo.js";
 import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
 import { StationLayer, overlayStation } from "./stations.js";
+import { chunksUntil, chunkStale, cleanRecords, recordsView } from "./records.js";
 
 export const FORECAST_TTL_MS = 3600e3;
 export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
 const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
 const MAX_MONTHS_PER_CALL = 3;
+export const RECORDS_RETRY_MS = 10 * 60e3; // after a failed records fetch, wait before asking again (the retry button skips it)
 
 export class WeatherData {
   constructor({ cache, net, now = () => Date.now(), base = "./", providers = { om, met, snap }, log = () => {} }) {
@@ -42,6 +45,9 @@ export class WeatherData {
     this._months = new Set();
     this.status = { layer: "init", text: null, at: 0 };
     this.history = { text: null, busy: false };
+    this.records = null;
+    this._recInflight = null;
+    this._recFailedAt = 0;
     const tz = await this.safe(() => this.cache.getMeta(place.id, "tz"));
     if (!this.tz && tz && validTimeZone(tz.timezone)) this.tz = tz.timezone;
     if (tz && Number.isFinite(tz.offset)) this.offset = tz.offset;
@@ -274,6 +280,58 @@ export class WeatherData {
       ? { busy: false, text: "Historik kunde inte hämtas just nu", retry: true }
       : { busy: false, text: null };
     this.onChange("days");
+  }
+
+  /**
+   * Records ("topplistan") for the place. Shows the stored lists at once, then fetches the chunks that are
+   * missing or stale, newest first, one at a time, and stops at the first failure. Resolves with the view
+   * ({ lists, fromYear, toYear, complete, busy, text, retry }); never rejects.
+   */
+  ensureRecords({ force = false } = {}) {
+    if (this._recInflight) return this._recInflight;
+    const place = this.place;
+    const run = async () => {
+      const stored = cleanRecords(await this.safe(() => this.cache.getMeta(place.id, "records"))) || { v: 1, chunks: {} };
+      if (this.place !== place) return;
+      const plan = chunksUntil(this.today() - om.ARCHIVE_LAG_DAYS);
+      const show = (extra) => { this.records = { ...recordsView(stored, plan), ...extra }; this.onChange("records"); };
+      const failedText = () => {
+        const v = recordsView(stored, plan);
+        if (v.complete) return null; // only the refresh of the latest years failed; the lists stand
+        return v.chunksDone ? `Visar ${v.fromYear}–${v.toYear}. Äldre år kunde inte hämtas just nu.` : "Rekorden kunde inte hämtas just nu.";
+      };
+      const todo = plan.filter((c) => chunkStale(stored.chunks[c.key], c, this.now()));
+      if (!todo.length) return show({ busy: false, text: null });
+      if (!force && this._recFailedAt && this.now() - this._recFailedAt < RECORDS_RETRY_MS) {
+        const text = failedText();
+        return show({ busy: false, text, retry: !!text });
+      }
+      show({ busy: true, text: "Hämtar rekord…" });
+      for (const c of todo) {
+        try {
+          const r = await this.providers.om.recordsChunk(this.net, place, c);
+          if (this.place !== place) return;
+          stored.chunks[c.key] = { lists: r.lists, last: r.last, days: r.days, at: this.now(), complete: c.complete };
+          await this.safe(() => this.cache.setMeta(place.id, "records", stored));
+          const v = recordsView(stored, plan);
+          show({ busy: !v.complete, text: v.complete ? null : `Hämtar rekord… klart ${v.fromYear}–${v.toYear}` });
+        } catch (e) {
+          this.log("records", e);
+          if (this.place !== place) return;
+          this._recFailedAt = this.now();
+          const text = failedText();
+          return show({ busy: false, text, retry: !!text });
+        }
+      }
+      this._recFailedAt = 0;
+      show({ busy: false, text: null });
+    };
+    this._recInflight = run().catch((e) => {
+      this.log("records", e);
+      this.records = { ...(this.records || { lists: {} }), busy: false, text: "Rekorden kunde inte hämtas just nu.", retry: true };
+      this.onChange("records");
+    }).finally(() => { this._recInflight = null; }).then(() => this.records);
+    return this._recInflight;
   }
 
   /** Normal temperatures for the place, or null. Fetched once per place and kept. */
