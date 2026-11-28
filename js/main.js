@@ -63,7 +63,7 @@ async function boot() {
   function renderList() { list.scrollTo(anchor); list.refresh(); renderHeader(); }
   function renderOpenDay() {
     if (detail === null) return;
-    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end, obs: data.stations.obs });
+    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end, obs: data.stations.obs, place: data.place, tz: data.tz, offset: data.offset });
   }
   function renderQuick() {
     const jul = previousLandmark("jul", today), mid = previousLandmark("midsommar", today);

@@ -6,7 +6,7 @@ import { cleanDay, cleanPlace, cleanText, computeNormals, dayNum, hasData, isoOf
 export const OM_FORECAST = "https://api.open-meteo.com/v1/forecast";
 export const OM_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
 export const OM_GEOCODE = "https://geocoding-api.open-meteo.com/v1/search";
-export const HOURLY = "temperature_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,snow_depth,is_day";
+export const HOURLY = "temperature_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,snow_depth";
 export const DAILY = "weather_code,temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant";
 export const ARCHIVE_LAG_DAYS = 6; // ERA5 is about five days behind
 
@@ -35,11 +35,10 @@ export function parseOpenMeteo(json, src, fetchedAt) {
     let slot = byDate.get(m[1]);
     if (!slot) { slot = new Array(24).fill(null); byDate.set(m[1], slot); }
     if (slot[hour]) continue; // a repeated local hour (DST end): keep the first
-    const isDay = H("is_day")[i];
     slot[hour] = {
       t: H("temperature_2m")[i], p: H("precipitation")[i], w: H("wind_speed_10m")[i],
       g: H("wind_gusts_10m")[i], dir: H("wind_direction_10m")[i],
-      cond: wmoCond(H("weather_code")[i], isDay === 0 ? 0 : 1),
+      cond: wmoCond(H("weather_code")[i]), // day or night is decided from the sun when shown (is_day is wrong in the old archive)
       depth: H("snow_depth")[i],
     };
   }
