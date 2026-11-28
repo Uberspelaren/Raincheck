@@ -1,0 +1,71 @@
+# Raincheck
+
+Tio dagars väder – och med ett svep samma vy för förra veckan eller förra julen.
+
+## Så använder du den
+
+- **Huvudsidan** visar orten och tio smala dagrader: veckodag, datum, väder, max/min, nederbörd och vind.
+- **Svep åt höger** på listan för att gå bakåt i tiden: kort svep = en vecka, långt svep = förra julafton.
+  **Svep åt vänster** för att gå framåt: kort = en vecka, långt = tillbaka till idag. På datorn: ←/→ och Shift+←/→.
+- **Tidslinjen** längst ner visar bara datum. Dra i den för att bläddra; listan följer direkt.
+  Snabbknapparna: Nu, Förra veckan, Förra julen, Midsommar, Ett år sedan.
+- **Tryck på en dag** för timme-för-timme (alla 24 timmar), is på sjön, snödjup ("Vit jul?") och skillnad mot det normala.
+- **Tryck på ortnamnet** för att söka ort, spara favoriter, använda din position eller byta tema.
+
+Om en datakälla är nere fortsätter appen med nästa: Open-Meteo → MET Norway → sparad ögonblicksbild → det som finns sparat i telefonen. En liten rad överst säger när du ser reserv- eller sparad data.
+
+Isuppskattningen är grov. Kontrollera alltid isen på plats.
+
+---
+
+## Developer notes (English)
+
+Static site, no build step, no runtime dependencies. Deployed to GitHub Pages from `main`.
+
+```bash
+python3 -m http.server 8000         # or: npx serve .   then open http://localhost:8000/
+npm test                            # unit tests + Playwright smoke test (node --test "test/*.test.mjs")
+npm run test:unit                   # without the browser
+node scripts/snapshot.mjs           # build data/snapshots/*.json locally (needs network)
+```
+
+The smoke test needs Playwright with Chromium (`require("playwright")` must resolve); without it, it skips
+itself. It never touches the network: every data request is answered from `test/fixtures/`, and the clock
+is fixed at 2026-11-28 12:00 Stockholm time to match them. Screenshots land in `test-results/` (gitignored).
+Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429 (daily limit).
+
+### Layout
+
+| Path | What |
+|---|---|
+| `index.html`, `css/app.css` | the page; CSS taken from the approved `docs/mockup-v3.html` |
+| `js/model.js` | pure: dates, landmarks, navigation, insights, ice, normals, validation, merge rules |
+| `js/net.js` | fetch with 8 s timeout, one retry with backoff, no retry on 429 (15 min cool-down per host) |
+| `js/providers/*.js` | Open-Meteo (forecast, archive, normals, geocoding), MET Norway, snapshot; all return the same day shape |
+| `js/data.js` | the fallback chain and stale-while-revalidate |
+| `js/cache.js` | IndexedDB (memory fallback when blocked) |
+| `js/ui/*.js` | list, ribbon, day sheet, place panel |
+| `sw.js` | app shell offline, network first |
+| `scripts/snapshot.mjs` | the scheduled snapshot job; reuses the app's providers and validator |
+| `places.json` | places the snapshot job covers (Stockholm by default) |
+
+### Data sources and their terms
+
+- **Open-Meteo** (primary): free for **non-commercial use only**, roughly 10 000 calls a day per IP, data
+  CC BY 4.0 (attribution is in the place panel). A commercial use of this app needs an Open-Meteo API plan.
+  Long archive ranges count as several calls; the app fetches history one month at a time, only for what is
+  on screen, and keeps it forever in IndexedDB.
+- **MET Norway** (fallback forecast): their [terms](https://api.met.no/doc/TermsOfService) require an
+  identifying `User-Agent`. **A browser cannot set that header**, so requests from the app carry the
+  browser's own User-Agent. To stay a good citizen the app only calls MET when Open-Meteo fails, and caches
+  the result like any other forecast. The snapshot job (Node) does send
+  `raincheck-snapshot/1.0 (+https://github.com/Uberspelaren/raincheck)`. If MET ever blocks browser traffic,
+  the fallback still has the snapshot and the cache.
+- **Snapshot**: `.github/workflows/snapshot.yml` runs every 3 hours, writes `data/snapshots/<slug>.json`
+  (13 months daily + 10 days hourly + normals) and commits only when it changed, then redeploys Pages.
+  When every source fails it keeps the previous file and exits 0.
+
+### Setup once in GitHub
+
+Settings → Pages → Source: **GitHub Actions**. The deploy workflow cannot switch this on with its own token.
+To add a place to the snapshot, add `{ "slug", "name", "lat", "lon", "timezone" }` to `places.json`.

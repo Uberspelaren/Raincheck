@@ -1,0 +1,317 @@
+// Playwright smoke test at 390 x 720 against fixtures, with no network at all.
+// Run: node --test test/smoke.test.mjs   (skips itself if Playwright is not installed)
+// Screenshots go to test-results/ (gitignored).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { serve, ROOT } from "./helpers/serve.mjs";
+import { fixtureFor, FIXTURE_NOW, FIX } from "./helpers/fixtures.mjs";
+import { dayNum } from "../js/model.js";
+
+let chromium = null;
+try { ({ chromium } = createRequire(import.meta.url)("playwright")); } catch { /* not installed */ }
+const skip = chromium ? false : "playwright not installed";
+
+const OUT = path.join(ROOT, "test-results");
+const VIEW = { width: 390, height: 720 };
+const SNAPSHOT = readFileSync(path.join(FIX, "snapshot-stockholm.json"), "utf8");
+let srv, browser;
+
+before(async () => {
+  if (skip) return;
+  mkdirSync(OUT, { recursive: true });
+  srv = await serve();
+  browser = await chromium.launch();
+});
+after(async () => { await browser?.close(); await srv?.close(); });
+
+/** Every https request is answered from fixtures (or fails as `mode` says); nothing reaches the network. */
+async function routeData(ctx, mode = {}) {
+  await ctx.unrouteAll({ behavior: "ignoreErrors" });
+  await ctx.route(/^https?:\/\//, async (route) => {
+    const url = route.request().url();
+    if (url.startsWith(srv.url)) {
+      if (url.includes("/data/snapshots/")) {
+        if (mode.snapshot === "fail") return route.fulfill({ status: 500, body: "down" });
+        return route.fulfill({ status: 200, contentType: "application/json", body: SNAPSHOT });
+      }
+      return route.continue();
+    }
+    const host = new URL(url).host;
+    if (mode.delay) await new Promise((r) => setTimeout(r, mode.delay));
+    const fail = mode.all || mode[host];
+    if (fail === "500") return route.fulfill({ status: 500, body: "error", headers: { "access-control-allow-origin": "*" } });
+    if (fail === "429") return route.fulfill({ status: 429, body: '{"error":true}', headers: { "access-control-allow-origin": "*" } });
+    if (fail === "abort") return route.abort("failed");
+    const f = fixtureFor(url);
+    if (!f) return route.abort("blockedbyclient");
+    return route.fulfill({ status: f.status, contentType: "application/json", body: JSON.stringify(f.body), headers: { "access-control-allow-origin": "*" } });
+  });
+}
+
+async function newPage({ mode, colorScheme = "light", serviceWorkers = "block", now = FIXTURE_NOW, ctx } = {}) {
+  ctx ??= await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, locale: "sv-SE", timezoneId: "Europe/Stockholm", colorScheme, serviceWorkers });
+  await routeData(ctx, mode);
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(new Date(now));
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // browser network logs ("Failed to load resource") are expected when a fixture answers with an error
+  page.on("console", (m) => { if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  return { ctx, page, errors };
+}
+const rowsWithTemps = (page) => page.$$eval(".row .tt b", (bs) => bs.filter((b) => /\d/.test(b.textContent)).length);
+async function waitRows(page) {
+  await page.waitForFunction(() => [...document.querySelectorAll(".row .tt b")].filter((b) => /\d/.test(b.textContent)).length >= 10, null, { timeout: 8000 });
+}
+async function swipe(page, fromX, toX, steps = 12) {
+  const box = await page.locator("#days").boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + fromX, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + toX, y, { steps });
+  await page.mouse.up();
+  await page.waitForTimeout(350);
+}
+
+test("main screen: ten rows and the dock fit at 390x720 with no page scroll", { skip }, async () => {
+  for (const scheme of ["light", "dark"]) {
+    const { ctx, page, errors } = await newPage({ colorScheme: scheme });
+    await page.goto(srv.url);
+    await waitRows(page);
+    const m = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".row")];
+      const dockTop = document.getElementById("dock").getBoundingClientRect().top;
+      return { n: rows.length, lastBottom: rows.at(-1).getBoundingClientRect().bottom, dockTop,
+        scrollH: document.scrollingElement.scrollHeight, innerH: innerHeight };
+    });
+    assert.equal(m.n, 10);
+    assert.ok(m.lastBottom <= m.dockTop, `last row ${m.lastBottom} hidden under dock ${m.dockTop}`);
+    assert.ok(m.scrollH <= m.innerH, `page scrolls: ${m.scrollH} > ${m.innerH}`);
+    await page.waitForFunction(() => document.getElementById("status").hidden, null, { timeout: 5000 }); // no notice once live data arrived
+    assert.match(await page.textContent("#rel"), /Prognos 10 dagar/);
+    await page.screenshot({ path: path.join(OUT, `main-${scheme}.png`) });
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test("swipes: short = 7 days, long right = previous julafton, long left = today", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  const today = dayNum("2026-11-28");
+  await swipe(page, 120, 200, 25);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), today - 7, "short right swipe goes back 7 days");
+  await swipe(page, 200, 120, 25);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), today, "short left swipe goes forward 7 days");
+
+  // drag label shows while dragging past the threshold
+  const box = await page.locator("#days").boundingBox();
+  await page.mouse.move(box.x + 20, box.y + 200); await page.mouse.down();
+  await page.mouse.move(box.x + 340, box.y + 200, { steps: 10 });
+  assert.match(await page.textContent("#tip"), /Julafton 2025/);
+  assert.ok(await page.$eval("#tip", (t) => t.classList.contains("big-jump")));
+  await page.mouse.up(); await page.waitForTimeout(350);
+
+  const jul = dayNum("2025-12-24");
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), jul, "long right swipe lands on julafton");
+  assert.equal(await page.getAttribute(".row >> nth=0", "data-n"), String(jul));
+  assert.match(await page.textContent("#rel"), /Julafton/);
+  await waitRows(page); // archive months come from fixtures
+  await page.screenshot({ path: path.join(OUT, "julafton.png") });
+
+  // the ribbon: a scrub moves the ten days within a frame, no smooth scrolling
+  await page.evaluate(() => { document.getElementById("ribbon").scrollLeft += 7 * 30; });
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), jul + 30);
+  assert.equal(await page.$eval("#ribbon", (r) => getComputedStyle(r).scrollBehavior), "auto");
+
+  await swipe(page, 340, 20, 10);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), today, "long left swipe returns to today");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("tap a day: sheet with all 24 hourly rows visible above the dock", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.locator(".row").nth(1).click();
+  await page.waitForTimeout(400);
+  const m = await page.evaluate(() => {
+    const trs = [...document.querySelectorAll("#htb tr")];
+    return { n: trs.length, lastBottom: trs.at(-1).getBoundingClientRect().bottom, dockTop: document.getElementById("dock").getBoundingClientRect().top,
+      heads: [...document.querySelectorAll("#ht th")].map((t) => t.textContent), filled: trs.filter((t) => /\d°/.test(t.textContent)).length,
+      arrows: document.querySelectorAll("#htb .ar").length, title: document.getElementById("dh").textContent };
+  });
+  assert.equal(m.n, 24);
+  assert.equal(m.filled, 24);
+  assert.ok(m.lastBottom <= m.dockTop, `23:00 row at ${m.lastBottom} is under the dock at ${m.dockTop}`);
+  assert.deepEqual(m.heads, ["Tid", "Väder", "Temp.", "Nedb. mm", "Vind (byar) m/s"]);
+  assert.equal(m.arrows, 24);
+  assert.match(m.title, /Söndag 29 nov 2026/);
+  await page.screenshot({ path: path.join(OUT, "day.png") });
+
+  // julafton day view: the insight cards are below the table
+  await page.click("#back");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await waitRows(page);
+  await page.locator(".row").nth(0).click();
+  await page.waitForFunction(() => document.getElementById("insights").textContent.includes("Vit jul?"));
+  await page.waitForFunction(() => [...document.querySelectorAll("#htb tr")].filter((t) => /\d°/.test(t.textContent)).length === 24);
+  await page.waitForTimeout(400); // sheet slide-in
+  await page.evaluate(() => { document.getElementById("sheet").scrollTop = 1000; });
+  assert.match(await page.textContent("#insights"), /Is på sjön/);
+  assert.match(await page.textContent("#insights"), /Mot det normala/);
+  await page.screenshot({ path: path.join(OUT, "day-julafton-insights.png") });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("Open-Meteo down (429): forecast from MET Norway with a notice", { skip }, async () => {
+  const { ctx, page } = await newPage({ mode: { "api.open-meteo.com": "429" } });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(() => document.getElementById("statusText").textContent.includes("MET Norway"));
+  await page.screenshot({ path: path.join(OUT, "fallback-met.png") });
+  await ctx.close();
+});
+
+test("every provider down: renders from the snapshot, then from the cache", { skip }, async () => {
+  const { ctx, page, errors } = await newPage({ mode: { all: "500" } });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(() => /Visar sparad prognos från/.test(document.getElementById("statusText").textContent));
+  assert.equal(await page.isVisible("#retry"), true);
+  await page.screenshot({ path: path.join(OUT, "fallback-snapshot.png") });
+
+  // snapshot gone too: the IndexedDB cache from the visit above still renders the ten days
+  await routeData(ctx, { all: "abort", snapshot: "fail" });
+  await page.reload();
+  await waitRows(page);
+  await page.waitForFunction(() => /Visar sparad data från/.test(document.getElementById("statusText").textContent));
+  assert.equal(await rowsWithTemps(page), 10);
+  await page.screenshot({ path: path.join(OUT, "fallback-cache.png") });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("nothing cached and nothing reachable: dashes and a Swedish notice, never an empty screen", { skip }, async () => {
+  const { ctx, page } = await newPage({ mode: { all: "abort", snapshot: "fail" } });
+  await page.goto(srv.url);
+  await page.waitForFunction(() => /Ingen väderdata just nu/.test(document.getElementById("statusText").textContent));
+  assert.equal(await page.locator(".row").count(), 10);
+  assert.match(await page.textContent(".row >> nth=0"), /–/);
+  await page.screenshot({ path: path.join(OUT, "fallback-none.png") });
+  await ctx.close();
+});
+
+test("stale cache renders before the network answers", { skip }, async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  // two hours later the forecast is stale; the network takes 4 s to answer
+  await routeData(ctx, { delay: 4000 });
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 2 * 3600e3));
+  const t0 = Date.now();
+  await page.reload();
+  await waitRows(page);
+  assert.ok(Date.now() - t0 < 3000, "rows came from the cache, not the slow network");
+  assert.match(await page.textContent("#statusText"), /uppdaterar/);
+  await page.waitForFunction(() => document.getElementById("status").hidden, null, { timeout: 15000 });
+  await ctx.close();
+});
+
+test("service worker: the app shell opens offline and renders from the cache", { skip }, async () => {
+  const { ctx, page } = await newPage({ serviceWorkers: "allow" });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(async () => !!(await navigator.serviceWorker.ready) && !!navigator.serviceWorker.controller || (await new Promise((r) => setTimeout(r, 300)), false), null, { timeout: 10000 }).catch(() => {});
+  await page.reload(); // now controlled by the worker, which caches what it serves
+  await waitRows(page);
+  assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller), "page is controlled by the service worker");
+  await ctx.unrouteAll({ behavior: "ignoreErrors" });
+  await ctx.setOffline(true);
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 2 * 3600e3)); // stale, so it tries the network and falls back
+  await page.reload();
+  await waitRows(page);
+  assert.match(await page.textContent("#statusText"), /sparad data/);
+  await page.screenshot({ path: path.join(OUT, "offline.png") });
+  await ctx.close();
+});
+
+test("place search: results are text, never markup; picking one switches place", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await ctx.route("https://geocoding-api.open-meteo.com/**", (route) => route.fulfill({
+    status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ results: [
+      { name: "<img src=x onerror=window.__pwned=1>Uppsala", latitude: 59.8588, longitude: 17.6389, timezone: "Europe/Stockholm", admin1: "<b>Uppsala län</b>", country: "Sverige" },
+      { name: "Bad coords", latitude: "x", longitude: 17 },
+    ] }),
+  }));
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.click("#placeBtn");
+  await page.fill("#search", "Upps");
+  await page.waitForSelector("#results .pbtn");
+  assert.equal(await page.locator("#results .pbtn").count(), 1, "the result without valid coordinates is dropped");
+  assert.equal(await page.locator("#results img").count(), 0);
+  await page.screenshot({ path: path.join(OUT, "place.png") });
+  await page.click("#results .pbtn");
+  await page.waitForFunction(() => document.getElementById("placeName").textContent.includes("Uppsala"));
+  assert.equal(await page.evaluate(() => window.__pwned), undefined);
+  assert.match(await page.textContent("#region"), /<b>Uppsala län<\/b>, Sverige/);
+  await waitRows(page);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("today rolls over at local midnight while the app stays open", { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block" });
+  await routeData(ctx);
+  const page = await ctx.newPage();
+  await page.clock.install({ time: new Date("2026-11-28T22:59:00Z") }); // 23:59 in Stockholm
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(() => !!window.__raincheck);
+  assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
+  await page.clock.fastForward("02:00");
+  await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
+  assert.match(await page.textContent(".row >> nth=0"), /Idag\s*29 nov/);
+  await ctx.close();
+});
+
+test("service worker: a stalled network falls back to the cached shell within a few seconds", { skip }, async () => {
+  const { ctx, page } = await newPage({ serviceWorkers: "allow" });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await waitRows(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 5000 });
+  // every request to the site now hangs forever (the API fixtures still answer)
+  await ctx.route((url) => url.href.startsWith(srv.url), () => new Promise(() => {}));
+  const t0 = Date.now();
+  await page.reload({ waitUntil: "commit", timeout: 15000 });
+  await waitRows(page);
+  assert.ok(Date.now() - t0 < 9000, `shell took ${Date.now() - t0} ms`);
+  await ctx.close();
+});
+
+test("IndexedDB: the app closes its connection when a newer version wants to upgrade", { skip }, async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  const outcome = await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open("raincheck", 99);
+    r.onblocked = () => resolve("blocked");
+    r.onsuccess = () => { r.result.close(); resolve("upgraded"); };
+    r.onerror = () => resolve("error");
+    setTimeout(() => resolve("timeout"), 3000);
+  }));
+  assert.equal(outcome, "upgraded");
+  await ctx.close();
+});

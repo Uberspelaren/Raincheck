@@ -1,0 +1,209 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  dayNum, isoOf, localParts, todayIn, midsommarafton, landmarks, landmarkAt, previousLandmark, makeNav, frostStreak,
+  iceEstimate, computeNormals, normalFor, insights, rel, fmt, deg, wmoCond, metCond, cleanDay, mergeDay, readSnapshot,
+  cleanPlace, yearBefore, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
+} from "../js/model.js";
+
+test("dayNum / isoOf round trip and reject impossible dates", () => {
+  for (const iso of ["1940-01-01", "2024-02-29", "2026-03-29", "2026-10-25", "2026-12-31", "2027-01-01"]) assert.equal(isoOf(dayNum(iso)), iso);
+  assert.ok(Number.isNaN(dayNum("2026-02-30")));
+  assert.ok(Number.isNaN(dayNum("2026-13-01")));
+  assert.ok(Number.isNaN(dayNum("nonsense")));
+  assert.equal(dayNum("2027-01-01") - dayNum("2026-12-31"), 1);
+  // DST days are ordinary days in the day count
+  assert.equal(dayNum("2026-03-30") - dayNum("2026-03-29"), 1);
+  assert.equal(dayNum("2026-10-26") - dayNum("2026-10-25"), 1);
+});
+
+test("today is the calendar date in the place's time zone, across DST and the new year", () => {
+  const tz = "Europe/Stockholm";
+  // 23:30 UTC on 31 Dec is already 1 Jan in Stockholm
+  assert.equal(isoOf(todayIn(Date.parse("2026-12-31T23:30:00Z"), tz)), "2027-01-01");
+  assert.equal(isoOf(todayIn(Date.parse("2026-12-31T22:59:00Z"), tz)), "2026-12-31");
+  // summer time: UTC+2
+  assert.equal(localParts(Date.parse("2026-06-19T22:30:00Z"), tz).iso, "2026-06-20");
+  assert.equal(localParts(Date.parse("2026-06-19T21:30:00Z"), tz).hour, 23);
+  // the night clocks go back (25 Oct 2026, 03:00 -> 02:00)
+  assert.equal(localParts(Date.parse("2026-10-25T00:30:00Z"), tz).hour, 2);
+  assert.equal(localParts(Date.parse("2026-10-25T01:30:00Z"), tz).hour, 2);
+  // the night clocks go forward (29 Mar 2026, 02:00 -> 03:00)
+  assert.equal(localParts(Date.parse("2026-03-29T01:30:00Z"), tz).hour, 3);
+  // Pacific: still the previous day
+  assert.equal(isoOf(todayIn(Date.parse("2027-01-01T05:00:00Z"), "America/Los_Angeles")), "2026-12-31");
+  // a bad zone falls back to the fixed offset
+  assert.equal(isoOf(todayIn(Date.parse("2026-12-31T23:30:00Z"), "Not/AZone", 3600)), "2027-01-01");
+  assert.equal(isoOf(todayIn(Date.parse("2026-12-31T23:30:00Z"), null, 0)), "2026-12-31");
+});
+
+test("midsommarafton is the Friday between 19 and 25 June", () => {
+  const known = { 2024: "2024-06-21", 2025: "2025-06-20", 2026: "2026-06-19", 2027: "2027-06-25", 2028: "2028-06-23", 2029: "2029-06-22", 2030: "2030-06-21" };
+  for (const [y, iso] of Object.entries(known)) assert.equal(isoOf(midsommarafton(+y)), iso, `year ${y}`);
+  for (let y = 1940; y <= 2100; y++) {
+    const n = midsommarafton(y), d = new Date(n * 864e5);
+    assert.equal(d.getUTCDay(), 5);
+    assert.equal(d.getUTCMonth(), 5);
+    assert.ok(d.getUTCDate() >= 19 && d.getUTCDate() <= 25);
+  }
+});
+
+test("landmarks: julafton, nyårsafton, valborg, midsommarafton", () => {
+  const l = landmarks(dayNum("2026-01-01"), dayNum("2026-12-31")).map((x) => [isoOf(x.n), x.name]);
+  assert.deepEqual(l, [["2026-04-30", "Valborg"], ["2026-06-19", "Midsommarafton"], ["2026-12-24", "Julafton"], ["2026-12-31", "Nyårsafton"]]);
+  assert.equal(landmarkAt(dayNum("2025-12-24")).kind, "jul");
+  assert.equal(landmarkAt(dayNum("2025-12-23")), null);
+  assert.equal(isoOf(previousLandmark("jul", dayNum("2026-11-28")).n), "2025-12-24");
+  assert.equal(isoOf(previousLandmark("jul", dayNum("2025-12-24")).n), "2024-12-24");
+  assert.equal(isoOf(previousLandmark("jul", dayNum("2025-12-25")).n), "2025-12-24");
+});
+
+test("navigation: short = 7 days, long back = previous julafton, long forward = today", () => {
+  const today = dayNum("2026-11-28"), nav = makeNav(today);
+  assert.equal(nav.small(today, -1), today - 7);
+  assert.equal(nav.small(today, 1), nav.maxA); // clamped: the forecast ends at today + 10
+  assert.equal(nav.maxA, today + 1);
+  assert.equal(isoOf(nav.big(today, -1)), "2025-12-24");
+  // from a julafton the next long swipe goes one more year back
+  assert.equal(isoOf(nav.big(dayNum("2025-12-24"), -1)), "2024-12-24");
+  // the day after julafton: julafton is strictly before the anchor, so it is not skipped
+  assert.equal(isoOf(nav.big(dayNum("2025-12-25"), -1)), "2025-12-24");
+  assert.equal(nav.big(dayNum("2025-12-24"), 1), today);
+  assert.equal(nav.big(today, 1), nav.maxA);
+  assert.equal(nav.clampA(dayNum("1900-01-01")), nav.start);
+  assert.equal(isoOf(nav.big(dayNum("1940-02-01"), -1)), "1940-01-01");
+});
+
+test("frost streak, freezing degree days and the ice estimate", () => {
+  const means = { 1: 2, 2: -1, 3: -3, 4: -4, 5: -2 };
+  const get = (n) => (means[n] === undefined ? undefined : { mean: means[n], tmax: null, tmin: null, hours: null });
+  const s = frostStreak(get, 5);
+  assert.deepEqual(s, { days: 4, fdd: 10, complete: true });
+  assert.equal(frostStreak(get, 1).days, 0);
+  // a gap in the data makes it "at least"
+  const gap = (n) => (n >= 3 ? { mean: -5 } : undefined);
+  assert.deepEqual(frostStreak(gap, 6), { days: 4, fdd: 20, complete: false });
+  assert.equal(iceEstimate(0), 0);
+  assert.equal(iceEstimate(100), 24);
+  assert.equal(iceEstimate(10_000), 40); // capped
+  assert.equal(iceEstimate(-5), 0);
+  // the mean falls back to hours, then to (max+min)/2
+  assert.equal(dailyMean({ mean: null, tmax: 4, tmin: -2, hours: null }), 1);
+  assert.equal(dailyMean({ mean: null, tmax: 4, tmin: -2, hours: Array.from({ length: 24 }, () => ({ t: -1 })) }), -1);
+});
+
+test("normals: mean of the same calendar day over the years, smoothed", () => {
+  const times = [], means = [];
+  for (let y = 1996; y <= 2025; y++) for (let n = dayNum(`${y}-01-01`); n <= dayNum(`${y}-12-31`); n++) {
+    times.push(isoOf(n)); means.push(y % 2 ? 4 : 6); // alternating years -> mean 5
+  }
+  const nm = computeNormals(times, means);
+  assert.equal(Object.keys(nm).length, 366);
+  assert.equal(nm["07-15"], 5);
+  assert.equal(nm["02-29"], 5);
+  assert.equal(normalFor(nm, dayNum("2026-07-15")), 5);
+  // garbage is ignored, not averaged in
+  const n2 = computeNormals(["2020-01-01", "bad", "2020-01-02"], [1, 999, "x"]);
+  assert.equal(n2["01-01"], 1);
+  assert.equal(cleanNormals({ "01-01": 5 }), null, "too few days to be a set of normals");
+  assert.ok(cleanNormals(nm));
+});
+
+test("insights: ice warning, white christmas, difference from normal", () => {
+  const jul = dayNum("2025-12-24");
+  const days = new Map();
+  for (let i = 0; i < 6; i++) days.set(jul - i, { mean: -4, tmax: -2, tmin: -6, depth: i === 0 ? 12 : 10, snowf: i === 0 ? 2 : 0, hours: null });
+  const nm = Object.fromEntries(Array.from({ length: 366 }, (_, s) => [isoOf(dayNum("2000-01-01") + s).slice(5), -1]));
+  const out = insights(jul, (n) => days.get(n), nm);
+  assert.equal(out[0].k, "Is på sjön");
+  assert.match(out[0].v, /minst 6 dygn i rad under noll/);
+  assert.match(out[0].s, /Kontrollera alltid isen på plats/);
+  assert.equal(out[1].k, "Vit jul?");
+  assert.equal(out[1].v, "Ja, 12 cm");
+  assert.equal(out[2].v, "−3,0°");
+  assert.equal(out[2].s, "Kallare än normalt");
+  const green = insights(jul, () => ({ mean: 3, tmax: 5, tmin: 1, depth: 0, snowf: 0 }), null);
+  assert.equal(green[1].v, "Nej, grön jul");
+  assert.equal(green[2].s, "Normalvärde saknas");
+  const none = insights(jul, () => undefined, null);
+  assert.equal(none[0].v, "Uppgift saknas");
+});
+
+test("Swedish formatting and relative dates", () => {
+  assert.equal(fmt(-2.04, 1), "−2,0");
+  assert.equal(fmt(-0.04, 1), "0,0");
+  assert.equal(fmt(null), "–");
+  assert.equal(deg(-0.4), "0°");
+  assert.equal(deg(NaN), "–");
+  const t = dayNum("2026-11-28");
+  assert.equal(rel(t, t), "Idag");
+  assert.equal(rel(t - 1, t), "Igår");
+  assert.equal(rel(t + 3, t), "Om 3 dagar");
+  assert.equal(rel(dayNum("2025-12-24"), t), "För 11 månader sedan");
+  assert.equal(rel(t - 365 * 2, t), "För 2 år sedan");
+  assert.equal(headerLabel(dayNum("2025-12-24"), t).text, "Julafton · för 11 månader sedan");
+  assert.equal(headerLabel(t, t).text, "Prognos 10 dagar");
+  assert.equal(isoOf(yearBefore(dayNum("2028-02-29"))), "2027-02-28");
+  assert.deepEqual(monthsBetween(dayNum("2025-11-20"), dayNum("2026-01-03")), ["2025-11", "2025-12", "2026-01"]);
+});
+
+test("weather codes", () => {
+  assert.equal(wmoCond(0), "sun");
+  assert.equal(wmoCond(0, 0), "moon");
+  assert.equal(wmoCond(2), "part");
+  assert.equal(wmoCond(45), "cloud");
+  assert.equal(wmoCond(63), "rain");
+  assert.equal(wmoCond(75), "snow");
+  assert.equal(wmoCond(95), "rain");
+  assert.equal(wmoCond("x"), null);
+  assert.equal(metCond("clearsky_night"), "moon");
+  assert.equal(metCond("lightsnowshowers_day"), "snow");
+  assert.equal(metCond("heavyrainandthunder"), "rain");
+  assert.equal(metCond("partlycloudy_day"), "part");
+  assert.equal(metCond("fog"), "cloud");
+  assert.equal(dayCondFromHours([{ cond: "rain" }, { cond: "rain" }, { cond: "sun" }]), "rain");
+});
+
+test("validation clamps numbers and drops junk", () => {
+  const d = cleanDay({ date: "2026-11-28", tmax: 999, tmin: -1e9, pr: -3, wind: "12", dir: 400, cond: "<img src=x>", src: "evil",
+    hours: [{ t: "NaN", p: Infinity, w: 3, cond: "rain" }, "junk"] });
+  assert.equal(d.tmax, 60);
+  assert.equal(d.tmin, -90);
+  assert.equal(d.pr, 0);
+  assert.equal(d.wind, 12);
+  assert.equal(d.dir, 360);
+  assert.equal(d.cond, null);
+  assert.equal(d.src, "snapshot");
+  assert.equal(d.hours.length, 24);
+  assert.deepEqual(d.hours[0], { t: null, p: null, w: 3, g: null, dir: null, cond: "rain" });
+  assert.equal(d.hours[1], null);
+  assert.equal(cleanDay({ date: "2026-02-30" }), null);
+  assert.equal(cleanDay(null), null);
+  const p = cleanPlace({ name: "<script>alert(1)</script>‮", lat: "59.3", lon: 18, timezone: "../../etc" });
+  assert.equal(p.name, "<script>alert(1)</script>"); // kept as text: it is only ever set via textContent
+  assert.equal(p.timezone, null);
+  assert.equal(cleanPlace({ name: "x", lat: "abc", lon: 1 }), null);
+});
+
+test("merge: archive beats forecast for the past, the newest fetch wins for the future", () => {
+  const today = 100;
+  const mk = (n, src, at, t) => cleanDay({ date: isoOf(n), tmax: t, tmin: t - 2, src, fetchedAt: at });
+  assert.equal(mergeDay(mk(90, "om-archive", 1, 5), mk(90, "om", 9, 7), today).tmax, 5);
+  assert.equal(mergeDay(mk(90, "om", 1, 5), mk(90, "om-archive", 0, 7), today).tmax, 7);
+  assert.equal(mergeDay(mk(90, "met", 1, 5), mk(90, "snapshot", 0, 7), today).tmax, 7);
+  assert.equal(mergeDay(mk(105, "om", 1, 5), mk(105, "met", 2, 7), today).tmax, 7);
+  assert.equal(mergeDay(mk(105, "om", 3, 5), mk(105, "snapshot", 2, 7), today).tmax, 5);
+  assert.equal(mergeDay(mk(105, "om", 3, 5), cleanDay({ date: isoOf(105), src: "om", fetchedAt: 9 }), today).tmax, 5, "an empty day never replaces data");
+});
+
+test("readSnapshot validates the committed document", () => {
+  const ok = { schema: 1, generatedAt: "2026-11-28T12:00:00Z", place: { slug: "stockholm", name: "Stockholm", lat: 59.3, lon: 18.1, timezone: "Europe/Stockholm" },
+    days: [{ date: "2026-11-28", tmax: 2, tmin: -1, pr: 0 }] };
+  const s = readSnapshot(ok);
+  assert.equal(s.days[0].src, "snapshot");
+  assert.throws(() => readSnapshot({ ...ok, schema: 2 }));
+  assert.throws(() => readSnapshot({ ...ok, generatedAt: "yesterday-ish" }));
+  assert.throws(() => readSnapshot({ ...ok, place: { ...ok.place, slug: "../etc" } }));
+  assert.throws(() => readSnapshot({ ...ok, days: [{ date: "2026-11-28" }] }));
+  assert.throws(() => readSnapshot(null));
+});

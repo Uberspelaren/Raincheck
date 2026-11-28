@@ -1,0 +1,13 @@
+{
+  "name": "raincheck",
+  "private": true,
+  "type": "module",
+  "description": "Weather app with swipe-based time travel. Static site, no runtime dependencies.",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:unit": "node --test \"test/model.test.mjs\" \"test/providers.test.mjs\" \"test/data.test.mjs\" \"test/snapshot-job.test.mjs\"",
+    "test:smoke": "node --test \"test/smoke.test.mjs\"",
+    "snapshot": "node scripts/snapshot.mjs",
+    "serve": "python3 -m http.server 8000"
+  }
+}

@@ -1,0 +1,262 @@
+// The fallback chain and the in-memory day map for the current place.
+//
+// Forecast:  cache (render at once) -> Open-Meteo -> MET Norway -> snapshot -> cache only.
+// History:   cache -> Open-Meteo archive by month (lazily) -> snapshot -> "–".
+// Normals:   cache -> snapshot -> Open-Meteo archive (30 years, once per place).
+// Nothing here throws to the UI: every outcome is a status with a Swedish line.
+import { hasData, localParts, mergeDay, monthsBetween, todayIn, validTimeZone, MON, cleanNormals } from "./model.js";
+import * as om from "./providers/openmeteo.js";
+import * as met from "./providers/met.js";
+import * as snap from "./providers/snapshot.js";
+
+export const FORECAST_TTL_MS = 3600e3;
+export const MET_TTL_MS = 30 * 60e3; // after a fallback, try Open-Meteo again sooner
+const HISTORY_EDGE = 90; // older than today - 90 is not in the forecast's past_days=92
+const MAX_MONTHS_PER_CALL = 3;
+
+export class WeatherData {
+  constructor({ cache, net, now = () => Date.now(), base = "./", providers = { om, met, snap }, log = () => {} }) {
+    Object.assign(this, { cache, net, now, base, providers, log });
+    this.place = null;
+    this.days = new Map();
+    this.onChange = () => {};
+    this.status = { layer: "init", text: null, at: 0 };
+    this.history = { text: null, busy: false };
+  }
+
+  async safe(fn, fallback = null) {
+    try { return await fn(); } catch (e) { this.log("cache", e); return fallback; }
+  }
+
+  async setPlace(place) {
+    this.place = place;
+    this.days = new Map();
+    this.normals = null;
+    this.tz = place.timezone || null;
+    this.offset = 0;
+    this._snap = null;
+    this._normalsTried = false;
+    this._inflight = null;
+    this._months = new Set();
+    this.status = { layer: "init", text: null, at: 0 };
+    this.history = { text: null, busy: false };
+    const tz = await this.safe(() => this.cache.getMeta(place.id, "tz"));
+    if (!this.tz && tz && validTimeZone(tz.timezone)) this.tz = tz.timezone;
+    if (tz && Number.isFinite(tz.offset)) this.offset = tz.offset;
+    if (!this.tz) {
+      try { const b = Intl.DateTimeFormat().resolvedOptions().timeZone; if (validTimeZone(b)) this.tz = b; } catch { /* keep offset */ }
+    }
+  }
+
+  today() { return todayIn(this.now(), this.tz, this.offset); }
+  currentHour() { return localParts(this.now(), this.tz, this.offset).hour; }
+  day(n) { return this.days.get(n); }
+  getDay = (n) => this.days.get(n);
+
+  /** Merge days into memory and the cache. Returns how many changed. */
+  async apply(days) {
+    const today = this.today();
+    const changed = [];
+    for (const d of days) {
+      const cur = this.days.get(d.n);
+      const next = mergeDay(cur, d, today);
+      if (next !== cur) { this.days.set(d.n, next); changed.push(next); }
+    }
+    if (changed.length) await this.safe(() => this.cache.putDays(this.place.id, changed));
+    return changed.length;
+  }
+
+  async loadCached(from, to) {
+    const rows = await this.safe(() => this.cache.getDays(this.place.id, from, to), []);
+    const today = this.today();
+    for (const d of rows) this.days.set(d.n, mergeDay(this.days.get(d.n), d, today));
+    return rows.length;
+  }
+
+  setTz(timezone, offset) {
+    if (validTimeZone(timezone) && timezone !== this.tz) this.tz = timezone;
+    if (Number.isFinite(offset)) this.offset = offset;
+    this.safe(() => this.cache.setMeta(this.place.id, "tz", { timezone: this.tz, offset: this.offset }));
+  }
+
+  when(ms) {
+    if (!ms) return "tidigare";
+    const p = localParts(ms, this.tz, this.offset);
+    const hm = `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+    if (p.n === this.today()) return hm;
+    const d = new Date(p.n * 864e5);
+    return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${hm}`;
+  }
+
+  snapshot() {
+    if (!this._snap) {
+      this._snap = this.providers.snap.loadSnapshot(this.net, this.place, this.base).catch((e) => { this._snap = null; throw e; });
+    }
+    return this._snap;
+  }
+
+  /** Does memory hold any of today..today+9? */
+  hasForecast() {
+    const t = this.today();
+    for (let n = t; n <= t + 9; n++) if (hasData(this.days.get(n))) return true;
+    return false;
+  }
+  noForecast(at, errors) {
+    let when = "";
+    if (at) { const d = new Date(localParts(at, this.tz, this.offset).n * 864e5); when = ` (senast ${d.getUTCDate()} ${MON[d.getUTCMonth()]})`; }
+    return { layer: "stale", at, errors, retry: true, text: `Ingen aktuell prognos${when}` };
+  }
+
+  setStatus(s) { this.status = s; this.onChange("status"); }
+
+  /** Stale-while-revalidate forecast. Resolves with the final status; never rejects. */
+  refreshForecast({ force = false } = {}) {
+    if (this._inflight) return this._inflight;
+    const place = this.place;
+    const run = async () => {
+      const today = this.today();
+      // 1. cache first, render at once
+      const cached = await this.loadCached(today - 92, today + 10);
+      const meta = await this.safe(() => this.cache.getMeta(place.id, "forecast"));
+      const age = meta ? this.now() - meta.at : Infinity;
+      if (cached) {
+        this.status = { layer: "cache", at: meta?.at || 0, text: `Visar sparad data från ${this.when(meta?.at)} · uppdaterar…`, pending: true };
+        this.onChange("days");
+      } else {
+        this.setStatus({ layer: "loading", at: 0, text: "Hämtar väder…", pending: true });
+      }
+      const ttl = meta?.source === "om" ? FORECAST_TTL_MS : meta?.source === "met" ? MET_TTL_MS : 0;
+      if (!force && cached && age >= 0 && age < ttl) {
+        return this.setStatus(meta.source === "om"
+          ? { layer: "fresh", at: meta.at, text: null }
+          : { layer: "met", at: meta.at, text: "Prognos från MET Norway (reserv)" });
+      }
+      const errors = {};
+      // 2. Open-Meteo
+      try {
+        const r = await this.providers.om.forecast(this.net, place, this.now());
+        if (this.place !== place) return;
+        this.setTz(r.timezone, r.utcOffsetSeconds);
+        await this.apply(r.days);
+        await this.safe(() => this.cache.setMeta(place.id, "forecast", { at: this.now(), source: "om" }));
+        this.onChange("days");
+        return this.setStatus({ layer: "live", at: this.now(), text: null });
+      } catch (e) { errors.om = e.kind || "error"; this.log("om", e); }
+      if (this.place !== place) return;
+      // 3. MET Norway (forecast only), with the snapshot filling past days if it can
+      try {
+        const r = await this.providers.met.forecast(this.net, place, this.today(), this.now());
+        if (this.place !== place) return;
+        await this.apply(r.days);
+        await this.safe(() => this.cache.setMeta(place.id, "forecast", { at: this.now(), source: "met" }));
+        try {
+          const s = await this.snapshot();
+          const t = this.today();
+          await this.apply(s.days.filter((d) => d.n < t || !hasData(this.days.get(d.n)))); // MET wins for the future
+        } catch { /* optional */ }
+        this.onChange("days");
+        return this.setStatus({ layer: "met", at: this.now(), text: "Prognos från MET Norway (reserv)", errors });
+      } catch (e) { errors.met = e.kind || "error"; this.log("met", e); }
+      if (this.place !== place) return;
+      // 4. snapshot published with the site
+      try {
+        const s = await this.snapshot();
+        if (this.place !== place) return;
+        if (!this.tz && s.place.timezone) this.setTz(s.place.timezone);
+        await this.apply(s.days);
+        this.onChange("days");
+        const usedCache = s.generatedAt < (meta?.at || 0);
+        if (!this.hasForecast()) return this.setStatus(this.noForecast(Math.max(s.generatedAt, meta?.at || 0), errors));
+        return this.setStatus({
+          layer: "snapshot", at: s.generatedAt, errors, retry: true,
+          text: usedCache ? `Visar sparad data från ${this.when(meta.at)}` : `Visar sparad prognos från ${this.when(s.generatedAt)}`,
+        });
+      } catch (e) { errors.snap = e.kind || "error"; this.log("snap", e); }
+      // 5. whatever the cache had
+      const any = [...this.days.values()].some(hasData);
+      this.onChange("days");
+      if (any && !this.hasForecast()) return this.setStatus(this.noForecast(meta?.at || 0, errors));
+      if (any) return this.setStatus({ layer: "cache", at: meta?.at || 0, errors, retry: true, text: `Visar sparad data från ${this.when(meta?.at)}` });
+      return this.setStatus({ layer: "none", at: 0, errors, retry: true, text: "Ingen väderdata just nu." });
+    };
+    this._inflight = run().catch((e) => {
+      this.log("chain", e);
+      this.setStatus({ layer: "cache", retry: true, text: "Visar sparad data" });
+    }).finally(() => { this._inflight = null; }).then(() => this.status);
+    return this._inflight;
+  }
+
+  /** Make sure days [from, to] are loaded; fetch archive months lazily. Never rejects. */
+  async ensureHistory(from, to) {
+    const place = this.place;
+    const today = this.today();
+    to = Math.min(to, today + 10);
+    if (to < from) return;
+    const lacking = () => { const o = []; for (let n = from; n <= to; n++) if (!hasData(this.days.get(n))) o.push(n); return o; };
+    if (!lacking().length) return;
+    await this.loadCached(from, to);
+    if (this.place !== place) return;
+    let missing = lacking();
+    if (!missing.length) { this.onChange("days"); return; }
+    const old = missing.filter((n) => n < today - HISTORY_EDGE);
+    const months = [];
+    if (old.length) {
+      for (const ym of monthsBetween(old[0], old[old.length - 1])) {
+        if (this._months.has(ym)) continue;
+        const done = await this.safe(() => this.cache.getMeta(place.id, "m:" + ym));
+        if (!done) months.push(ym);
+      }
+    }
+    let failed = false;
+    if (months.length) {
+      this.history = { busy: true, text: "Hämtar historik…" };
+      this.onChange("status");
+      for (const ym of months.slice(0, MAX_MONTHS_PER_CALL)) {
+        this._months.add(ym);
+        try {
+          const r = await this.providers.om.archiveMonth(this.net, place, ym, today, this.now());
+          if (this.place !== place) return;
+          await this.apply(r.days);
+          if (r.complete) await this.safe(() => this.cache.setMeta(place.id, "m:" + ym, { at: this.now() }));
+          this.onChange("days");
+        } catch (e) {
+          this._months.delete(ym);
+          this.log("archive", e);
+          failed = true;
+          break; // do not hammer a failing source
+        }
+      }
+    }
+    missing = lacking();
+    if (missing.length && (failed || months.length === 0)) {
+      try { const s = await this.snapshot(); if (this.place === place) await this.apply(s.days); } catch { /* none */ }
+      missing = lacking();
+    }
+    if (this.place !== place) return;
+    const stillOld = missing.some((n) => n < today);
+    this.history = failed && stillOld
+      ? { busy: false, text: "Historik kunde inte hämtas just nu", retry: true }
+      : { busy: false, text: null };
+    this.onChange("days");
+  }
+
+  /** Normal temperatures for the place, or null. Fetched once per place and kept. */
+  async getNormals() {
+    if (this.normals) return this.normals;
+    const place = this.place;
+    const c = cleanNormals(await this.safe(() => this.cache.getMeta(place.id, "normals")));
+    if (c) return (this.normals = c);
+    if (this._normalsTried) return null;
+    this._normalsTried = true;
+    let out = null;
+    try { out = (await this.snapshot()).normals; } catch { /* no snapshot here */ }
+    if (!out) {
+      try { out = await this.providers.om.normals30(this.net, place, this.today()); } catch (e) { this.log("normals", e); }
+    }
+    if (this.place !== place || !out) return null;
+    await this.safe(() => this.cache.setMeta(place.id, "normals", out));
+    this.normals = out;
+    this.onChange("days");
+    return out;
+  }
+}

@@ -14,7 +14,7 @@ Henrik writes Swedish; the UI is Swedish. Code, comments and docs are English.
 
 ```bash
 npx serve .            # or: python3 -m http.server 8000
-node --test test/
+npm test               # = node --test "test/*.test.mjs" (Node 22 does not run a bare directory)
 ```
 
 Note: from the cloud sessions' shared IP, Open-Meteo can answer 429 (daily limit). Tests must use fixtures, never the live API.
