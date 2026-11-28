@@ -1,0 +1,66 @@
+# Every 3 hours: fetch forecast and recent history for the places in places.json and commit
+# data/snapshots/<slug>.json if it changed. The app reads it when the live sources fail.
+# A failing source keeps the previous snapshot; this job never fails the deploy.
+name: Snapshot
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Fetch and validate
+        run: node scripts/snapshot.mjs
+      - name: Commit if changed
+        id: commit
+        run: |
+          git add data/snapshots
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No change"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update weather snapshot"
+          pushed=false
+          for i in 1 2 3; do
+            if git pull --rebase --quiet origin main && git push origin HEAD:main; then pushed=true; break; fi
+            sleep $((i * 5))
+          done
+          if [ "$pushed" != true ]; then
+            echo "::warning::could not push the snapshot; the previous one stays published"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: snapshot
+    if: needs.snapshot.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

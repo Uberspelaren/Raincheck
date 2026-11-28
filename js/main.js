@@ -1,0 +1,255 @@
+// Wiring: state, swipe, keyboard, quick chips, ribbon, day sheet, place.
+import { SPAN, dt, headerLabel, landmarkAt, makeNav, previousLandmark, rel, shortStr, yearBefore } from "./model.js";
+import { createNet } from "./net.js";
+import { openCache } from "./cache.js";
+import { WeatherData } from "./data.js";
+import { geocode } from "./providers/openmeteo.js";
+import { $, h, replace } from "./ui/dom.js";
+import { renderRows } from "./ui/list.js";
+import { renderDetail } from "./ui/sheet.js";
+import { createRibbon } from "./ui/ribbon.js";
+import { applyTheme, createPlacePanel, geolocateOnce, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
+
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+async function boot() {
+  applyTheme();
+  const net = createNet();
+  const cache = await openCache();
+  const data = new WeatherData({ cache, net, log: (where, e) => console.warn(`[raincheck] ${where}:`, e?.message || e) });
+  const firstRun = !storedPlace();
+  let place = storedPlace() || STOCKHOLM;
+  await data.setPlace(place);
+
+  // anchor = first of the ten days; detail = open day or null
+  let today = data.today(), nav = makeNav(today), anchor = today, detail = null;
+  const focusDay = () => (detail !== null ? detail : anchor);
+
+  function refreshToday() {
+    const t = data.today();
+    if (t !== today) {
+      if (anchor === today) anchor = t;
+      today = t; nav = makeNav(today);
+      anchor = nav.clampA(anchor);
+      ribbon.layout();
+    }
+  }
+
+  /* ---------- render ---------- */
+  function renderHeader() {
+    $("placeName").textContent = place.name;
+    $("region").textContent = place.region || "Plats";
+    const last = anchor + SPAN - 1;
+    $("span").textContent = `${shortStr(anchor, today)} – ${shortStr(last, today)}`;
+    const hl = headerLabel(anchor, today);
+    $("rel").textContent = hl.text;
+    $("rel").classList.toggle("past", hl.past);
+  }
+  function renderStatus() {
+    const s = data.status, hist = data.history;
+    const text = s.text || hist.text;
+    const el = $("status");
+    el.hidden = !text;
+    $("statusText").textContent = text || "";
+    el.classList.toggle("pending", !!(s.text ? s.pending : hist.busy));
+    $("retry").hidden = !(s.text ? s.retry : hist.retry);
+  }
+  function renderList() { renderRows($("rows"), { anchor, today, getDay: data.getDay }); renderHeader(); }
+  function renderOpenDay() {
+    if (detail === null) return;
+    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end });
+  }
+  function renderQuick() {
+    const jul = previousLandmark("jul", today), mid = previousLandmark("midsommar", today);
+    const items = [
+      { t: "Nu", n: today, c: "now" }, { t: "Förra veckan", n: today - 7 },
+      { t: "Förra julen", n: jul ? jul.n : today - 365 }, { t: "Midsommar", n: mid ? mid.n : today - 180 },
+      { t: "Ett år sedan", n: yearBefore(today) },
+    ];
+    replace($("quick"), items.map((i) => h("button", { type: "button", class: `q ${i.c || ""} ${nav.clampA(i.n) === anchor ? "on" : ""}`, dataset: { n: String(i.n) } }, i.t)));
+  }
+  function renderAll() {
+    refreshToday();
+    renderList(); renderOpenDay(); renderQuick(); renderStatus();
+    ribbon.syncTo(focusDay());
+  }
+  let rafRender = 0;
+  data.onChange = (what) => {
+    if (rafRender) return;
+    rafRender = requestAnimationFrame(() => {
+      rafRender = 0;
+      refreshToday();
+      renderList(); renderOpenDay(); renderStatus();
+    });
+  };
+
+  /* ---------- data for what is on screen ---------- */
+  let needTimer = 0;
+  function needData() {
+    clearTimeout(needTimer);
+    needTimer = setTimeout(async () => {
+      await data.ensureHistory(anchor - 1, anchor + SPAN);
+      if (detail !== null) await data.ensureHistory(detail - 45, detail);
+    }, 180);
+  }
+
+  /* ---------- navigation ---------- */
+  function go(n, dir) {
+    n = nav.clampA(n);
+    if (n === anchor) return;
+    dir = dir ?? Math.sign(n - anchor);
+    anchor = n;
+    const r = $("rows");
+    if (!reduced()) {
+      r.style.transition = "none"; r.style.transform = `translateX(${dir > 0 ? 36 : -36}px)`; r.style.opacity = ".2";
+      requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transition = ""; r.style.transform = ""; r.style.opacity = ""; }));
+    }
+    renderAll();
+    needData();
+    try { navigator.vibrate && navigator.vibrate(8); } catch { /* not supported */ }
+  }
+  const labelFor = (n) => { const l = landmarkAt(n); return n === today ? "Nu" : l ? `${l.name} ${dt(n).getUTCFullYear()}` : shortStr(n, today); };
+
+  const sheet = $("sheet");
+  function openDetail(n) {
+    detail = nav.clampD(n);
+    document.body.classList.add("detail");
+    sheet.classList.add("open"); sheet.setAttribute("aria-hidden", "false"); sheet.scrollTop = 0;
+    renderOpenDay(); ribbon.syncTo(focusDay());
+    data.getNormals();
+    needData();
+    $("back").focus({ preventScroll: true });
+  }
+  function closeDetail() {
+    const was = detail;
+    detail = null;
+    document.body.classList.remove("detail");
+    sheet.classList.remove("open"); sheet.setAttribute("aria-hidden", "true");
+    renderQuick(); ribbon.syncTo(focusDay());
+    if (was !== null) $("rows").querySelector(`[data-n="${was}"]`)?.focus({ preventScroll: true });
+  }
+  function stepDetail(k) {
+    detail = nav.clampD(detail + k);
+    if (detail < anchor || detail > anchor + SPAN - 1) anchor = nav.clampA(detail - (k > 0 ? 0 : SPAN - 1));
+    renderAll(); needData();
+  }
+
+  /* ---------- swipe on the ten days ---------- */
+  const box = $("days"), tip = $("tip"), bar = $("meterBar"), mark = $("meterMark");
+  let sx = 0, sy = 0, st = 0, drag = false, locked = null, pid = null, moved = false;
+  box.addEventListener("pointerdown", (e) => { sx = e.clientX; sy = e.clientY; st = performance.now(); drag = true; locked = null; moved = false; pid = e.pointerId; });
+  box.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== pid) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (locked === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      locked = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if (locked === "x") { try { box.setPointerCapture(pid); } catch { /* gone */ } moved = true; }
+    }
+    if (locked !== "x") return;
+    const w = box.clientWidth, f = Math.min(1, Math.abs(dx) / w), dir = dx > 0 ? -1 : 1, big = f > 0.42;
+    $("rows").style.transition = "none"; $("rows").style.transform = `translateX(${dx * 0.3}px)`;
+    const tgt = big ? nav.big(anchor, dir) : nav.small(anchor, dir), can = tgt !== anchor && Math.abs(dx) > 28;
+    tip.className = "drag-tip" + (can ? " on" : "") + (big ? " big-jump" : "");
+    const what = big ? labelFor(tgt) : "1 vecka", sub = big ? rel(tgt, today).toLowerCase() : shortStr(tgt, today);
+    replace(tip, dir < 0 ? `← ${what} ` : `${what} → `, h("small", null, sub));
+    const half = w / 2, len = f * half;
+    bar.style.left = (dx > 0 ? half : half - len) + "px"; bar.style.width = len + "px";
+    mark.style.left = (dx > 0 ? half + 0.42 * half : half - 0.42 * half) + "px"; mark.style.display = "block";
+  });
+  function endDrag(e) {
+    if (!drag) return;
+    drag = false; tip.className = "drag-tip"; bar.style.width = "0"; mark.style.display = "none";
+    $("rows").style.transition = ""; $("rows").style.transform = "";
+    if (locked !== "x" || !e) return;
+    const dx = e.clientX - sx, w = box.clientWidth, f = Math.abs(dx) / w, v = Math.abs(dx) / Math.max(1, performance.now() - st), dir = dx > 0 ? -1 : 1;
+    if (Math.abs(dx) < 28) return;
+    const big = f > 0.42 || (v > 1.6 && Math.abs(dx) > 90);
+    go(big ? nav.big(anchor, dir) : nav.small(anchor, dir), -dir);
+  }
+  box.addEventListener("pointerup", endDrag);
+  box.addEventListener("pointercancel", () => endDrag(null));
+  box.addEventListener("click", (e) => {
+    if (moved) { moved = false; return; }
+    const r = e.target.closest(".row");
+    if (r) openDetail(+r.dataset.n);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest && e.target.closest("input,textarea")) return;
+    if (panel.isOpen()) { if (e.key === "Escape") panel.close(); return; }
+    if (detail !== null) {
+      if (e.key === "Escape") closeDetail();
+      if (e.key === "ArrowLeft") stepDetail(-1);
+      if (e.key === "ArrowRight") stepDetail(1);
+      return;
+    }
+    if (e.key === "ArrowLeft") { e.preventDefault(); go(e.shiftKey ? nav.big(anchor, -1) : nav.small(anchor, -1)); }
+    if (e.key === "ArrowRight") { e.preventDefault(); go(e.shiftKey ? nav.big(anchor, 1) : nav.small(anchor, 1)); }
+  });
+  $("back").addEventListener("click", closeDetail);
+  $("prevDay").addEventListener("click", () => stepDetail(-1));
+  $("nextDay").addEventListener("click", () => stepDetail(1));
+  $("quick").addEventListener("click", (e) => { const b = e.target.closest(".q"); if (!b) return; if (detail !== null) closeDetail(); go(+b.dataset.n); });
+
+  /* ---------- ribbon ---------- */
+  const ribbon = createRibbon({
+    rib: $("ribbon"), track: $("track"), canvas: $("rc"),
+    range: () => ({ start: nav.start, end: nav.end, today }),
+    onScrub(n) {
+      if (detail !== null) {
+        const d = nav.clampD(n);
+        if (d !== detail) { detail = d; if (detail < anchor || detail > anchor + SPAN - 1) anchor = nav.clampA(detail); renderList(); renderOpenDay(); renderQuick(); needData(); }
+      } else {
+        const a = nav.clampA(n);
+        if (a !== anchor) { anchor = a; renderList(); renderQuick(); needData(); }
+      }
+    },
+  });
+
+  /* ---------- place ---------- */
+  async function switchPlace(p) {
+    place = p; savePlace(p);
+    await data.setPlace(p);
+    refreshToday();
+    today = data.today(); nav = makeNav(today); anchor = today;
+    if (detail !== null) closeDetail();
+    ribbon.layout(); renderAll();
+    await data.refreshForecast();
+    needData();
+  }
+  const panel = createPlacePanel({ getCurrent: () => place, onPick: switchPlace, search: (q) => geocode(net, q) });
+  $("placeBtn").addEventListener("click", () => panel.open());
+  $("retry").addEventListener("click", async () => { await data.refreshForecast({ force: true }); needData(); });
+
+  /* ---------- layout ---------- */
+  function layout() {
+    document.documentElement.style.setProperty("--dock-h", $("dock").offsetHeight + "px");
+    ribbon.layout();
+    ribbon.syncTo(focusDay(), true);
+  }
+  addEventListener("resize", layout);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => ribbon.draw());
+  new MutationObserver(() => ribbon.draw()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  document.fonts?.ready.then(() => ribbon.draw());
+
+  renderAll(); layout();
+
+  /* ---------- data ---------- */
+  await data.refreshForecast();
+  needData();
+  if (firstRun) geolocateOnce((p) => switchPlace(p));
+  addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshToday(); data.refreshForecast(); } });
+
+  window.__raincheck = { data, get anchor() { return anchor; }, get detail() { return detail; } }; // for the smoke test and debugging
+}
+
+boot().catch((e) => {
+  console.error(e);
+  const s = document.getElementById("status");
+  if (s) { s.hidden = false; document.getElementById("statusText").textContent = "Något gick fel vid start. Ladda om sidan."; }
+});
+
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => { /* app works without it */ }));
+}

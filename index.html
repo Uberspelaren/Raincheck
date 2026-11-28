@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.met.no; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c1117" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Tio dagars väder, och med ett svep samma vy för förra veckan eller förra julen.">
+<title>Raincheck</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preload" href="fonts/familjen-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true">
+  <defs>
+    <symbol id="i-sun" viewBox="0 0 48 48"><circle cx="24" cy="24" r="9" fill="#f2b233"/><g stroke="#f2b233" stroke-width="3" stroke-linecap="round"><path d="M24 5v5M24 38v5M5 24h5M38 24h5M10.6 10.6l3.5 3.5M33.9 33.9l3.5 3.5M10.6 37.4l3.5-3.5M33.9 14.1l3.5-3.5"/></g></symbol>
+    <symbol id="i-part" viewBox="0 0 48 48"><circle cx="18" cy="18" r="8" fill="#f2b233"/><path d="M15 38h20a8 8 0 0 0 0-16 11 11 0 0 0-21 3 6.5 6.5 0 0 0 1 13z" fill="#c9d3dd" stroke="#8b9aa8" stroke-width="1.5"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 48 48"><path d="M13 36h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 36z" fill="#b7c3ce" stroke="#7d8d9c" stroke-width="1.5"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 48 48"><path d="M13 30h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 30z" fill="#a9b6c3" stroke="#6f8090" stroke-width="1.5"/><g stroke="#3d7fd6" stroke-width="2.6" stroke-linecap="round"><path d="M17 35l-2 6M25 35l-2 6M33 35l-2 6"/></g></symbol>
+    <symbol id="i-snow" viewBox="0 0 48 48"><path d="M13 29h22a9 9 0 0 0 0-18 12 12 0 0 0-23 3.5A7.3 7.3 0 0 0 13 29z" fill="#c4d0dc" stroke="#7d8d9c" stroke-width="1.5"/><g fill="#6c9bd0"><circle cx="16" cy="36" r="2.4"/><circle cx="24" cy="40" r="2.4"/><circle cx="32" cy="36" r="2.4"/><circle cx="20" cy="44" r="2"/><circle cx="29" cy="44" r="2"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 48 48"><path d="M30 8a16 16 0 1 0 10 26A13 13 0 0 1 30 8z" fill="#c8c2e8" stroke="#8a80c0" stroke-width="1.5"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header class="top">
+    <button class="place" id="placeBtn" aria-label="Byt plats"><small id="region">Sverige</small><b id="placeName">Stockholm</b></button>
+    <div class="when"><span class="rel" id="rel">Prognos</span><span class="span mono" id="span">–</span></div>
+  </header>
+  <p class="status" id="status" role="status" hidden><span id="statusText"></span><button class="retry" id="retry" hidden>Försök igen</button></p>
+
+  <section class="days" id="days" aria-label="Tio dagar. Svep åt höger för att gå bakåt i tiden.">
+    <div class="colhead" aria-hidden="true"><span>Dag</span><span></span><span>Max / min</span><span>Nederb.</span><span>Vind</span></div>
+    <div class="rows" id="rows"></div>
+    <div class="drag-tip" id="tip"></div>
+    <div class="meter"><span id="meterBar"></span><i class="mark" id="meterMark"></i></div>
+  </section>
+</div>
+
+<section class="sheet" id="sheet" aria-hidden="true" aria-labelledby="dh">
+  <div class="sheet-in">
+    <div class="sheet-top">
+      <button class="back" id="back" aria-label="Tillbaka till 10 dagar">‹</button><h1 class="dh" id="dh"></h1>
+      <div class="steps"><button id="prevDay" aria-label="Föregående dag">‹</button><button id="nextDay" aria-label="Nästa dag">›</button></div>
+    </div>
+    <div class="dsum" id="dsum"></div>
+    <table class="ht" id="ht"><thead><tr><th>Tid</th><th>Väder</th><th>Temp.</th><th>Nedb. mm</th><th>Vind (byar) m/s</th></tr></thead><tbody id="htb"></tbody></table>
+    <div class="insights" id="insights" aria-live="polite"></div>
+    <p class="note" id="srcNote"></p>
+  </div>
+</section>
+
+<section class="sheet place-sheet" id="placeSheet" aria-hidden="true" aria-labelledby="ph">
+  <div class="sheet-in">
+    <div class="sheet-top">
+      <button class="back" id="placeBack" aria-label="Stäng">‹</button><h1 class="dh" id="ph">Plats</h1>
+    </div>
+    <input class="search" id="search" type="search" maxlength="60" autocomplete="off" spellcheck="false" placeholder="Sök ort…" aria-label="Sök ort">
+    <p class="note left" id="searchNote" role="status"></p>
+    <ul class="plist" id="results"></ul>
+    <button class="q wide" id="geoBtn">Min position</button>
+    <h2 class="sub">Favoriter</h2>
+    <ul class="plist" id="favs"></ul>
+    <button class="q wide" id="favBtn">Spara som favorit</button>
+    <h2 class="sub">Tema</h2>
+    <div class="themes" id="themes" role="radiogroup" aria-label="Tema">
+      <button class="q" data-theme="auto" role="radio">Auto</button><button class="q" data-theme="light" role="radio">Ljust</button><button class="q" data-theme="dark" role="radio">Mörkt</button>
+    </div>
+    <p class="note left">Väderdata från <a href="https://open-meteo.com/" rel="noopener noreferrer" target="_blank">Open-Meteo</a> (CC BY 4.0), reserv från <a href="https://api.met.no/" rel="noopener noreferrer" target="_blank">MET Norway</a>. Isuppskattningen är grov – kontrollera alltid isen på plats.</p>
+  </div>
+</section>
+
+<nav class="dock" id="dock" aria-label="Tidsresa">
+  <div class="dock-in">
+    <div class="ribbon-wrap">
+      <div class="ribbon" id="ribbon" tabindex="0" aria-label="Tidslinje, dra för att bläddra"><div class="track" id="track"><canvas id="rc"></canvas></div></div>
+      <div class="needle"></div>
+      <div class="fade l"></div><div class="fade r"></div>
+    </div>
+    <div class="quick" id="quick"></div>
+  </div>
+</nav>
+</body>
+</html>
