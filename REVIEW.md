@@ -10,6 +10,7 @@ The reviewer goes through every point for each pull request and reports pass / f
 - Date ribbon shows only dates, no rectangle, follows instantly.
 - Day view: all 24 hourly rows visible before scrolling at 390 × 720; columns Tid, Väder, Temp., Nedb. mm, Vind (byar) m/s with arrow.
 - Swedish text, light and dark themes.
+- `npm run test:visual` passes: no overlap or clipping at 360/390/430 px phones, iPad portrait and landscape, and desktop, with extreme data. Look at the screenshots in `test-results/visual/` for anything the check cannot judge (balance, alignment).
 
 ## 2. Resilience (Henrik's requirement, see PLAN.md)
 - Renders from the IndexedDB cache before the network answers.
