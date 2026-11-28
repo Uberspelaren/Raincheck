@@ -216,7 +216,7 @@ test("readSnapshot validates the committed document", () => {
 test("day and night come from the sun, also for old archive days", () => {
   const sthlm = { lat: 59.3293, lon: 18.0686 }, tz = "Europe/Stockholm";
   const pattern = (place, iso) => Array.from({ length: 24 }, (_, h) => (isDaylight(place, dayNum(iso), h, tz) ? "D" : "n")).join("");
-  // 28 Jul 1963 (CET all year, no DST then): sunrise about 04:15, sunset about 21:15
+  // 28 Jul 1963 (CET all year, no DST then): sunrise about 03:22, sunset about 20:25
   assert.equal(pattern(sthlm, "1963-07-28"), "nnnnDDDDDDDDDDDDDDDDDnnn");
   // winter solstice: matches Open-Meteo's own is_day in the Dec 2025 fixture (09..14)
   assert.equal(pattern(sthlm, "2025-12-21"), "nnnnnnnnnDDDDDDnnnnnnnnn");
@@ -227,6 +227,8 @@ test("day and night come from the sun, also for old archive days", () => {
   // noon sun at the June solstice in Stockholm is about 90 - 59.33 + 23.44 = 54.1 degrees
   const noon = Date.UTC(2026, 5, 21, 10, 50);
   assert.ok(Math.abs(sunAltitude(sthlm.lat, sthlm.lon, noon) - 54.1) < 0.5);
+  // no usable zone: the fixed UTC offset is used (CET = 3600 s)
+  assert.equal(Array.from({ length: 24 }, (_, h) => (isDaylight(sthlm, dayNum("1963-07-28"), h, null, 3600) ? "D" : "n")).join(""), "nnnnDDDDDDDDDDDDDDDDDnnn");
   // no place -> unknown, the stored condition stays
   assert.equal(isDaylight(null, dayNum("2026-07-01"), 12, tz), null);
 });
