@@ -46,7 +46,8 @@ self.addEventListener("fetch", (e) => {
       if (r.ok && r.type === "basic" && !r.redirected) c.put(req, r.clone()).catch(() => {});
       return r;
     });
-    net.catch(() => {}); // a late failure after the timeout must not surface as unhandled
+    const settled = net.catch(() => {}); // a late failure after the timeout must not surface as unhandled
+    e.waitUntil(settled); // keep the worker alive until the background cache refresh lands
     if (Date.now() < slowUntil) {
       // the network just stalled: don't pay the timeout again for every module of the shell
       const hit = await cached();

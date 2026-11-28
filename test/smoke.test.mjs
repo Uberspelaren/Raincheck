@@ -276,6 +276,7 @@ test("today rolls over at local midnight while the app stays open", { skip }, as
   await page.clock.install({ time: new Date("2026-11-28T22:59:00Z") }); // 23:59 in Stockholm
   await page.goto(srv.url);
   await waitRows(page);
+  await page.waitForFunction(() => !!window.__raincheck);
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
   await page.clock.fastForward("02:00");
   await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
@@ -287,9 +288,10 @@ test("service worker: a stalled network falls back to the cached shell within a 
   const { ctx, page } = await newPage({ serviceWorkers: "allow" });
   await page.goto(srv.url);
   await waitRows(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
   await waitRows(page);
-  assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 5000 });
   // every request to the site now hangs forever (the API fixtures still answer)
   await ctx.route((url) => url.href.startsWith(srv.url), () => new Promise(() => {}));
   const t0 = Date.now();
