@@ -40,9 +40,10 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 | History older than ~3 months | `archive-api.open-meteo.com/v1/archive` | ERA5-based, about 5 days behind; fetch by month, lazily, as the user travels |
 | Place search | `geocoding-api.open-meteo.com/v1/search` | |
 | Snow depth, wind gusts, direction | both APIs (`snow_depth`, `wind_gusts_10m`, `wind_direction_10m`) | |
+| Measured values, Sweden (past days and "just nu") | SMHI metobs `opendata-download-metobs.smhi.se/api/version/1.0` | Nearest station within 30 km per parameter (daily max 20, min 19, precipitation 5, snow depth 8, mean 2; hourly temperature 1). "Just nu" from `latest-hour` of all stations (params 1, 4, 21, 3), only if < 2 h old. History per station: `latest-months` JSON (~4 months), older days from `corrected-archive` CSV. Station list: same-origin `data/smhi-stations.json`, rebuilt daily by the snapshot job. Outside Sweden, no station nearby or SMHI down: the Open-Meteo / ERA5 model values stay |
 | "Normal" for a date | mean of the same calendar day over the last 30 years from the archive, fetched once per place and cached | |
 
-No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.
+No API key. CORS is open (`access-control-allow-origin: *`, checked 2026-11-28 for Open-Meteo and SMHI metobs). The free tier is for non-commercial use and is limited per IP (about 10 000 calls a day), so batch requests and cache hard.
 
 ## Resilience: the app keeps working when a source fails (Henrik's requirement)
 

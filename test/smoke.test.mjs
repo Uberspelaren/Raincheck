@@ -17,6 +17,7 @@ const skip = chromium ? false : "playwright not installed";
 const OUT = path.join(ROOT, "test-results");
 const VIEW = { width: 390, height: 720 };
 const SNAPSHOT = readFileSync(path.join(FIX, "snapshot-stockholm.json"), "utf8");
+const STATIONS = readFileSync(path.join(FIX, "smhi", "stations.json"), "utf8");
 let srv, browser;
 
 before(async () => {
@@ -33,6 +34,10 @@ async function routeData(ctx, mode = {}) {
   await ctx.route(/^https?:\/\//, async (route) => {
     const url = route.request().url();
     if (url.startsWith(srv.url)) {
+      if (url.endsWith("/data/smhi-stations.json")) {
+        if (mode.stations === "fail") return route.fulfill({ status: 500, body: "down" });
+        return route.fulfill({ status: 200, contentType: "application/json", body: STATIONS });
+      }
       if (url.includes("/data/snapshots/")) {
         if (mode.snapshot === "fail") return route.fulfill({ status: 500, body: "down" });
         return route.fulfill({ status: 200, contentType: "application/json", body: SNAPSHOT });
@@ -47,6 +52,7 @@ async function routeData(ctx, mode = {}) {
     if (fail === "abort") return route.abort("failed");
     const f = fixtureFor(url);
     if (!f) return route.abort("blockedbyclient");
+    if (f.text !== undefined) return route.fulfill({ status: f.status, contentType: "text/plain", body: f.text, headers: { "access-control-allow-origin": "*" } });
     return route.fulfill({ status: f.status, contentType: "application/json", body: JSON.stringify(f.body), headers: { "access-control-allow-origin": "*" } });
   });
 }
@@ -292,7 +298,10 @@ test("today rolls over at local midnight while the app stays open", { skip }, as
   assert.equal(await page.evaluate(() => window.__raincheck.anchor), dayNum("2026-11-28"));
   await page.clock.fastForward("02:00");
   await page.waitForFunction((n) => window.__raincheck.anchor === n, dayNum("2026-11-29"), { timeout: 5000 });
-  assert.match((await visibleRows(page))[0].text, /Idag\s*29 nov/);
+  // the list follows within a frame or two (the scroll handler runs on requestAnimationFrame)
+  try { await page.waitForFunction(() => /Idag\s*29 nov/.test(window.__visibleRows()[0]?.text || ""), null, { timeout: 3000 }); } catch { /* asserted below */ }
+  const top = await page.evaluate(() => ({ rows: window.__visibleRows().slice(0, 2).map((r) => r.text), anchor: window.__raincheck.anchor, st: document.getElementById("rows").scrollTop }));
+  assert.match(top.rows[0], /Idag\s*29 nov/, JSON.stringify(top));
   await ctx.close();
 });
 
@@ -362,6 +371,66 @@ test("vertical scroll is the fine adjustment: N rows = N days; header, ribbon an
   await swipe(page, 120, 200, 25);
   assert.equal(await anchor(), dayNum("2025-12-17"));
   await page.screenshot({ path: path.join(OUT, "scrolled.png") });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+const OBS_NOW = Date.parse("2026-11-28T15:20:00Z"); // the SMHI latest-hour fixtures are from 15:00 UTC
+
+test("SMHI: past days are measured at the nearest station; today says 'uppmätt nu' and still fits 24 rows", { skip }, async () => {
+  const { ctx, page, errors } = await newPage({ now: OBS_NOW });
+  await page.goto(srv.url);
+  await waitRows(page);
+  // today: the summary names the station, and all 24 hours are still above the dock
+  await page.click(`.row[data-n="${dayNum("2026-11-28")}"]`);
+  await page.waitForFunction(() => /uppmätt nu vid/.test(document.getElementById("obsLine")?.textContent || ""));
+  await page.waitForTimeout(400);
+  const t = await page.evaluate(() => {
+    const trs = [...document.querySelectorAll("#htb tr")];
+    return { obs: document.getElementById("obsLine").textContent, n: trs.length, lastBottom: trs.at(-1).getBoundingClientRect().bottom,
+      dockTop: document.getElementById("dock").getBoundingClientRect().top, obsHtml: document.getElementById("obsLine").innerHTML };
+  });
+  assert.match(t.obs, /uppmätt nu vid Stockholm-Observatoriekullen A, \d/);
+  assert.equal(t.n, 24);
+  assert.ok(t.lastBottom <= t.dockTop, `23:00 row at ${t.lastBottom} is under the dock at ${t.dockTop}`);
+  await page.screenshot({ path: path.join(OUT, "day-today-obs.png") });
+
+  // julafton 2025: measured at the station, row is purple ("meas"), day view says so
+  await page.click("#back");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await waitRows(page);
+  const jul = dayNum("2025-12-24");
+  await page.waitForFunction((n) => document.querySelector(`.row[data-n="${n}"]`)?.classList.contains("meas"), jul);
+  assert.match(await page.getAttribute(`.row[data-n="${jul}"]`, "aria-label"), /uppmätt vid väderstation/);
+  await page.screenshot({ path: path.join(OUT, "julafton-measured.png") });
+  await page.click(`.row[data-n="${jul}"]`);
+  await page.waitForFunction(() => /Uppmätt vid Stockholm-Observatoriekullen A/.test(document.getElementById("srcNote").textContent));
+  await page.waitForTimeout(400);
+  assert.match(await page.textContent(".badge.hist"), /Uppmätt/);
+  await page.screenshot({ path: path.join(OUT, "day-julafton-measured.png") });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("SMHI down: past days fall back to the model and say so", { skip }, async () => {
+  const { ctx, page, errors } = await newPage({ now: OBS_NOW, mode: { "opendata-download-metobs.smhi.se": "500" } });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await waitRows(page);
+  const jul = dayNum("2025-12-24");
+  await page.waitForFunction((n) => document.querySelector(`.row[data-n="${n}"]`)?.classList.contains("model"), jul);
+  await page.click(`.row[data-n="${jul}"]`);
+  await page.waitForTimeout(400);
+  assert.match(await page.textContent(".badge.hist"), /Modell/);
+  assert.doesNotMatch(await page.textContent("#srcNote"), /Uppmätt vid/);
+  // today: no station reading, so the summary says "Prognos"
+  await page.click("#back");
+  await page.keyboard.press("Shift+ArrowRight");
+  await waitRows(page);
+  await page.click(`.row[data-n="${dayNum("2026-11-28")}"]`);
+  await page.waitForTimeout(600);
+  assert.equal(await page.textContent("#obsLine"), "Prognos");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

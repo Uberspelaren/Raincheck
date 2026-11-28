@@ -49,7 +49,26 @@ export function fixtureFor(url) {
   }
   if (u.host === "geocoding-api.open-meteo.com") return { status: 200, body: fixture("openmeteo-geocoding-uppsala.json") };
   if (u.host === "api.met.no") return { status: 200, body: fixture("met-compact.json") };
+  if (u.host === "opendata-download-metobs.smhi.se") return smhiFixture(u.pathname);
   return null;
+}
+
+/** SMHI metobs: station 98230 (Stockholm-Observatoriekullen A) has series; other stations answer 404. */
+export function smhiFixture(pathname) {
+  let m;
+  if ((m = /\/parameter\/(\d+)\/station-set\/all\/period\/latest-hour\/data\.json$/.exec(pathname))) {
+    try { return { status: 200, body: fixture(`smhi/latest-hour-${m[1]}.json`) }; } catch { return { status: 404, body: {} }; }
+  }
+  if ((m = /\/parameter\/(\d+)\/station\/(\d+)\/period\/latest-months\/data\.json$/.exec(pathname))) {
+    try { return { status: 200, body: fixture(`smhi/${m[2]}-${m[1]}-latest-months.json`) }; } catch { return { status: 404, body: {} }; }
+  }
+  if ((m = /\/parameter\/(\d+)\/station\/(\d+)\/period\/corrected-archive\/data\.csv$/.exec(pathname))) {
+    try { return { status: 200, text: readFileSync(path.join(FIX, "smhi", `${m[2]}-${m[1]}-corrected-archive.csv`), "utf8") }; } catch { return { status: 404, text: "" }; }
+  }
+  if ((m = /\/parameter\/(\d+)\.json$/.exec(pathname))) {
+    try { return { status: 200, body: fixture(`smhi/parameter-${m[1]}.json`) }; } catch { return { status: 404, body: {} }; }
+  }
+  return { status: 404, body: {} };
 }
 
 /** A fetch() for Node tests: fixtures for API URLs, repo files for "./" URLs (snapshot from the fixture),
@@ -62,7 +81,8 @@ export function mockFetch(mode = null, calls = []) {
     return respond(m, () => {
       if (url.startsWith("./")) {
         const rel = url.slice(2);
-        const file = rel.startsWith("data/snapshots/") ? path.join(FIX, "snapshot-stockholm.json") : path.join(FIX, "..", "..", rel);
+        const file = rel.startsWith("data/snapshots/") ? path.join(FIX, "snapshot-stockholm.json")
+          : rel === "data/smhi-stations.json" ? path.join(FIX, "smhi", "stations.json") : path.join(FIX, "..", "..", rel);
         return { status: 200, body: JSON.parse(readFileSync(file, "utf8")) };
       }
       return fixtureFor(url) || { status: 404, body: {} };
@@ -80,6 +100,7 @@ export function respond(mode, ok, signal) {
       return new Promise((_, rej) => signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
     default: {
       const r = ok();
+      if (r.text !== undefined) return new Response(r.text, { status: r.status, headers: { "content-type": "text/plain" } });
       return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
     }
   }

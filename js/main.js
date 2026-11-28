@@ -58,7 +58,7 @@ async function boot() {
   function renderList() { list.scrollTo(anchor); list.refresh(); renderHeader(); }
   function renderOpenDay() {
     if (detail === null) return;
-    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end });
+    renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end, obs: data.stations.obs });
   }
   function renderQuick() {
     const jul = previousLandmark("jul", today), mid = previousLandmark("midsommar", today);
@@ -88,6 +88,7 @@ async function boot() {
   let needTimer = 0;
   function needData() {
     clearTimeout(needTimer);
+    if (detail !== null && detail === today) data.observeNow(); // "just nu" from the nearest station
     needTimer = setTimeout(async () => {
       await data.ensureHistory(anchor - 1, anchor + SPAN);
       if (detail !== null) await data.ensureHistory(detail - 45, detail);
