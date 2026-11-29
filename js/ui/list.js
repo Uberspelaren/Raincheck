@@ -7,24 +7,25 @@ import { h, icon } from "./dom.js";
 
 export const BUFFER = 20;
 
-export function renderRow(n, { today, getDay }) {
+export function renderRow(n, { today, getDay, symbol = (x) => x.cond }) {
   const x = getDay(n), d = dt(n), l = landmarkAt(n);
   const ok = hasData(x);
+  const cond = ok ? symbol(x) : null;
   const measured = ok && !!x.stn;
   const cls = ["row", n === today ? "today" : n < today ? "past" : "", n < today && ok ? (measured ? "meas" : "model") : "", l ? "lm" : ""].filter(Boolean).join(" ");
   const pr = ok && x.pr !== null ? x.pr : null;
   // whole millimetres from 10 mm up: "123 mm" fits the column where "123,4 mm" would not
   const prc = pr === null ? "–" : pr < 0.1 ? "0 mm" : `${fmt(pr, pr >= 9.95 ? 0 : 1)} mm`;
-  const pcls = pr === null || pr < 0.1 ? "pr" : x.cond === "snow" ? "pr snowy" : "pr wet";
+  const pcls = pr === null || pr < 0.1 ? "pr" : cond === "snow" ? "pr snowy" : "pr wet";
   const bar = h("i");
   if (ok && x.tmin !== null && x.tmax !== null) bar.style.background = `linear-gradient(90deg,${tempColor(x.tmin)},${tempColor(x.tmax)})`;
   const src = n < today && ok ? (measured ? ", uppmätt vid väderstation" : ", modelldata") : "";
   const label = ok
-    ? `${dateStr(n)}${l ? ", " + l.name : ""}, ${COND[x.cond] || "okänt väder"}, ${deg(x.tmax)} till ${deg(x.tmin)}, ${prc}${src}`
+    ? `${dateStr(n)}${l ? ", " + l.name : ""}, ${COND[cond] || "okänt väder"}, ${deg(x.tmax)} till ${deg(x.tmin)}, ${prc}${src}`
     : `${dateStr(n)}${l ? ", " + l.name : ""}, data saknas`;
   return h("button", { class: cls, dataset: { n: String(n) }, "aria-label": label, type: "button" },
     h("span", { class: "dd" }, h("b", null, dayName(n, today)), h("small", null, `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`)),
-    icon(ok ? x.cond : null),
+    icon(cond),
     h("span", { class: "tt" }, h("b", null, ok ? deg(x.tmax) : "–"), bar, h("span", null, ok ? deg(x.tmin) : "–")),
     h("span", { class: pcls }, prc),
     h("span", { class: "wd" }, ok && x.wind !== null ? `${fmt(x.wind)} m/s` : "–"),
@@ -34,8 +35,9 @@ export function renderRow(n, { today, getDay }) {
 /**
  * scroller: the overflow-y element; inner: the tall spacer inside it.
  * range(): { start, end, today }; onScroll(n): the top visible day changed by the user.
+ * symbol(day): the condition shown for a day (default: the source's daily code).
  */
-export function createDayList({ scroller, inner, getDay, range, onScroll }) {
+export function createDayList({ scroller, inner, getDay, range, onScroll, symbol }) {
   let rowH = 40, raf = 0, prog = false, progTimer = 0;
   const rows = new Map(); // n -> element
   let lo = 0, hi = -1;
@@ -60,7 +62,7 @@ export function createDayList({ scroller, inner, getDay, range, onScroll }) {
     const frag = document.createDocumentFragment();
     for (let n = nlo; n <= nhi; n++) {
       if (rows.has(n)) continue;
-      const el = renderRow(n, { today, getDay });
+      const el = renderRow(n, { today, getDay, symbol });
       el.style.top = (n - start) * rowH + "px";
       rows.set(n, el);
       frag.append(el);

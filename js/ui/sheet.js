@@ -1,5 +1,5 @@
 // Day view: summary line, dense 24-hour table (like yr.no), and the insight cards.
-import { COND, compass, dateStr, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, rel } from "../model.js";
+import { COND, compass, dateStr, daySymbol, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, rel } from "../model.js";
 import { $, h, icon, replace } from "./dom.js";
 
 const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "MET Norway", snapshot: "sparad ögonblicksbild" };
@@ -32,7 +32,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
   const nowObs = isNow && obs && obs.t !== null ? obs : null;
   replace($("dsum"),
     badge,
-    h("span", null, ok ? COND[d.cond] || "–" : "Data saknas"),
+    h("span", null, ok ? COND[daySymbol(d, place, tz, offset)] || "–" : "Data saknas"),
     h("span", null, h("b", { class: "mono" }, ok ? deg(d.tmax) : "–"), " / ", ok ? deg(d.tmin) : "–"),
     h("span", null, h("b", { class: "mono" }, ok && d.pr !== null ? fmt(d.pr, 1) : "–"), " mm"),
     isNow

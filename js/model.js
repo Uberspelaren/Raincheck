@@ -333,17 +333,54 @@ export function metCond(symbol) {
   return null;
 }
 const SEVERITY = { snow: 4, rain: 3, cloud: 2, part: 1, sun: 0, moon: 0 };
-/** A daily condition from hourly ones when a source gives no daily code. */
-export function dayCondFromHours(hours) {
-  const hs = (hours || []).filter((h) => h && h.cond);
+const WET = (c) => c === "rain" || c === "snow";
+/** A daily condition from hourly ones. `inWindow(hour)` limits it to part of the day (default: all hours). */
+export function dayCondFromHours(hours, inWindow = () => true) {
+  const all = (hours || []).map((h, i) => (h && h.cond && inWindow(i) ? h : null));
+  const hs = all.filter(Boolean);
   if (!hs.length) return null;
-  const wet = hs.filter((h) => h.cond === "rain" || h.cond === "snow");
-  if (wet.length >= 2) return wet.filter((h) => h.cond === "snow").length * 2 >= wet.length ? "snow" : "rain";
-  const day = hs.filter((h, i) => h.cond !== "moon");
+  const wet = hs.filter((h) => WET(h.cond));
+  const wetMm = wet.reduce((s, h) => s + (h.p ?? 0), 0);
+  if (wet.length >= 2 || (wet.length === 1 && wetMm >= 1)) return wetType(wet);
+  const day = hs.filter((h) => h.cond !== "moon");
   const pool = day.length ? day : hs;
   const cloud = pool.filter((h) => h.cond === "cloud").length / pool.length;
   const part = pool.filter((h) => h.cond === "part").length / pool.length;
   return cloud > 0.5 ? "cloud" : cloud + part > 0.35 ? "part" : "sun";
+}
+const wetType = (wet) => (wet.filter((h) => h.cond === "snow").length * 2 >= wet.length ? "snow" : "rain");
+
+/** Below this much precipitation over the whole day, rain or snow outside daylight does not set the day's symbol. */
+export const NIGHT_WET_MM = 5;
+const DAY_SYMBOL_CACHE = new WeakMap(); // day object -> { key, cond }
+/**
+ * The symbol shown for a whole day, chosen the way Yr and SMHI do: from the hours the sun is up, so
+ * two cloudy hours after midnight do not grey out a sunny day. Rain or snow wins when it matters:
+ * at least two wet daylight hours, one wet hour with 1 mm or more, or 5 mm or more over the whole day
+ * even if it fell at night. Without the sun's hours (no place, polar night, sparse data) the window is
+ * 06–17 local time; without hours at all, the source's own daily code (`d.cond`) stands.
+ */
+export function daySymbol(d, place, tz, offsetSeconds = 0) {
+  if (!d) return null;
+  if (!Array.isArray(d.hours)) return d.cond ?? null;
+  const key = `${place?.lat},${place?.lon},${tz},${offsetSeconds}`;
+  const hit = DAY_SYMBOL_CACHE.get(d);
+  if (hit && hit.key === key && hit.hours === d.hours) return hit.cond;
+  const withCond = (pred) => d.hours.reduce((c, h, i) => c + (h && h.cond && pred(i) ? 1 : 0), 0);
+  let cond = null;
+  if (withCond(() => true) >= 3) {
+    const sun = d.hours.map((_, i) => isDaylight(place, d.n, i, tz, offsetSeconds));
+    const lit = (i) => sun[i] === true;
+    const inWindow = withCond(lit) >= 3 ? lit : (i) => i >= 6 && i <= 17;
+    cond = dayCondFromHours(d.hours, inWindow);
+    if (!WET(cond) && d.pr !== null && d.pr >= NIGHT_WET_MM) {
+      const wet = d.hours.filter((h) => h && WET(h.cond));
+      if (wet.length) cond = wetType(wet);
+    }
+  }
+  cond = cond ?? d.cond ?? null;
+  DAY_SYMBOL_CACHE.set(d, { key, hours: d.hours, cond });
+  return cond;
 }
 export const maxSeverity = (a, b) => ((SEVERITY[a] ?? -1) >= (SEVERITY[b] ?? -1) ? a : b);
 

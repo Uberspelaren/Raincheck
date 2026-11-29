@@ -1,5 +1,5 @@
 // Wiring: state, swipe, keyboard, quick chips, ribbon, day sheet, place.
-import { SPAN, dt, spanStr, headerLabel, landmarkAt, makeNav, previousLandmark, rel, shortStr, yearBefore } from "./model.js";
+import { SPAN, daySymbol, dt, spanStr, headerLabel, landmarkAt, makeNav, previousLandmark, rel, shortStr, yearBefore } from "./model.js";
 import { createNet } from "./net.js";
 import { openCache } from "./cache.js";
 import { WeatherData } from "./data.js";
@@ -224,6 +224,7 @@ async function boot() {
   /* ---------- the day list: vertical scroll = fine adjustment ---------- */
   const list = createDayList({
     scroller: $("rows"), inner: $("rowsIn"), getDay: (n) => data.getDay(n),
+    symbol: (d) => daySymbol(d, data.place, data.tz, data.offset),
     range: () => ({ start: nav.start, end: nav.end, today }),
     onScroll(n) {
       const a = nav.clampA(n);

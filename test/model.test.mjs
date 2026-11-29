@@ -4,7 +4,7 @@ import {
   dayNum, isoOf, localParts, todayIn, midsommarafton, landmarks, landmarkAt, previousLandmark, makeNav, frostStreak,
   iceEstimate, computeNormals, normalFor, insights, rel, fmt, deg, wmoCond, metCond, cleanDay, mergeDay, readSnapshot,
   cleanPlace, yearBefore, spanStr, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
-  sunAltitude, localHourToUtc, isDaylight, dayNightCond,
+  sunAltitude, localHourToUtc, isDaylight, dayNightCond, daySymbol, STOCKHOLM,
 } from "../js/model.js";
 
 test("dayNum / isoOf round trip and reject impossible dates", () => {
@@ -250,4 +250,58 @@ test("clear sky shows a moon only when the sun is down", () => {
   assert.equal(dayNightCond("rain", true), "rain");
   assert.equal(dayNightCond("moon", null), "moon");
   assert.equal(dayNightCond("sun", null), "sun");
+});
+
+/* ---------------- day symbol from daylight hours ---------------- */
+const dayWith = (date, conds, { p = 0, pr = 0, wetP = 0.4 } = {}) => cleanDay({
+  date, tmax: 8, tmin: 6, pr,
+  hours: conds.map((c) => ({ t: 7, p: c === "rain" || c === "snow" ? wetP : p, w: 4, cond: c })),
+});
+const hoursOf = (base, over) => Array.from({ length: 24 }, (_, i) => over[i] ?? base);
+
+test("daySymbol: two cloudy hours after midnight do not grey out a sunny Thursday (3 Dec, Stockholm)", () => {
+  // as in Henrik's screenshot: cloud 00–01, clear the rest; the source's daily code says "cloud"
+  const d = { ...dayWith("2026-12-03", hoursOf("sun", { 0: "cloud", 1: "cloud" })), cond: "cloud" };
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
+});
+
+test("daySymbol: a grey day with a clear night is cloudy, and a mixed day is half clear", () => {
+  const night = hoursOf("cloud", Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23].map((h) => [h, "sun"])));
+  assert.equal(daySymbol(dayWith("2026-12-03", night), STOCKHOLM, "Europe/Stockholm"), "cloud");
+  // Stockholm in December: sun up about 09–14; 3 of 6 daylight hours cloudy
+  const mixed = hoursOf("sun", { 9: "cloud", 10: "cloud", 11: "part" });
+  assert.equal(daySymbol(dayWith("2026-12-03", mixed), STOCKHOLM, "Europe/Stockholm"), "part");
+});
+
+test("daySymbol: rain in daylight wins; a short night shower does not, a wet night does", () => {
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("sun", { 11: "rain", 12: "rain" }), { pr: 0.8 }), STOCKHOLM, "Europe/Stockholm"), "rain");
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("sun", { 12: "rain" }), { pr: 1.5, wetP: 1.5 }), STOCKHOLM, "Europe/Stockholm"), "rain");
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("sun", { 12: "rain" }), { pr: 0.2, wetP: 0.2 }), STOCKHOLM, "Europe/Stockholm"), "sun");
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("sun", { 2: "rain", 3: "rain" }), { pr: 0.8 }), STOCKHOLM, "Europe/Stockholm"), "sun");
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("sun", { 1: "snow", 2: "snow", 3: "snow" }), { pr: 6, wetP: 2 }), STOCKHOLM, "Europe/Stockholm"), "snow");
+});
+
+test("daySymbol: summer uses the long day, polar night and no place use 06–17, no hours keep the daily code", () => {
+  // July in Stockholm: the sun is up about 04–21, so a grey night and early morning (10 of 24 hours) leave a clear day
+  const july = hoursOf("sun", { 4: "cloud", 5: "cloud", 6: "cloud", 7: "cloud", 0: "cloud", 1: "cloud", 2: "cloud", 3: "cloud", 22: "cloud", 23: "cloud" });
+  assert.equal(daySymbol(dayWith("2026-07-10", july), STOCKHOLM, "Europe/Stockholm"), "sun");
+  assert.equal(dayCondFromHours(dayWith("2026-07-10", july).hours), "part"); // all 24 hours would say half clear
+  // Kiruna on 20 Dec: the sun never rises; cloud 06–17 decides
+  const kiruna = cleanPlace({ name: "Kiruna", lat: 67.85, lon: 20.23, timezone: "Europe/Stockholm" });
+  const dark = hoursOf("sun", Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 6, "cloud"])));
+  assert.equal(daySymbol(dayWith("2026-12-20", dark), kiruna, "Europe/Stockholm"), "cloud");
+  assert.equal(daySymbol(dayWith("2026-12-20", dark), null, null), "cloud");
+  const noHours = cleanDay({ date: "1950-01-01", tmax: 1, tmin: -2, pr: 0, cond: "part" });
+  assert.equal(daySymbol(noHours, STOCKHOLM, "Europe/Stockholm"), "part");
+  assert.equal(daySymbol(null, STOCKHOLM, "Europe/Stockholm"), null);
+});
+
+test("daySymbol: the answer is cached per day and recomputed when the place changes", () => {
+  const d = dayWith("2026-12-03", hoursOf("sun", Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((h) => [h, "cloud"]))));
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
+  // far east on the Stockholm clock: the sun is up around 21–08, so the cloudy small hours are its day
+  const east = cleanPlace({ name: "Öst", lat: 10, lon: 150, timezone: "Europe/Stockholm" });
+  assert.equal(daySymbol(d, east, "Europe/Stockholm"), "cloud");
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
 });
