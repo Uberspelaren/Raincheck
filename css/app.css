@@ -216,18 +216,71 @@ body.detail .quick{display:none}
    The page becomes one centered frame at most 900 px tall: header, ten days and the time ribbon as a card
    right under them. Without the cap an iPad in portrait gets 95 px tall day rows. Phones never match this
    (in landscape they are under 700 px tall), so the approved phone layout is untouched. */
+/* Tablet and desktop (at least 700 × 700 px). The phone layout is scaled up for the bigger screen, not stretched:
+   a wider column (up to 680 px), larger type, icons and touch targets, and a frame up to 1160 px tall, so an iPad
+   in portrait is mostly filled. The temperature bar takes the room the wider row gives, so there is no empty gap
+   before Nederb. Phones never match this (in landscape they are under 700 px tall), so their layout is untouched. */
 @media (min-width:700px) and (min-height:700px){
   /* one height for both the centering and the dock, so they cannot drift apart when Safari's toolbar changes */
-  :root{--vh:100vh; --frame-h:min(var(--vh) - 32px, 900px); --frame-pad:calc((var(--vh) - var(--frame-h)) / 2)}
-  body{display:flex;flex-direction:column;justify-content:center;height:var(--vh)}
-  .app{height:var(--frame-h);width:100%}
-  .dock{left:50%;right:auto;bottom:max(var(--frame-pad), calc(env(safe-area-inset-bottom,0px) + 8px));width:460px;transform:translateX(-50%);
-    border:1px solid var(--line);border-radius:var(--r);padding:8px 12px 10px;box-shadow:0 8px 30px rgb(0 0 0 / .06)}
+  :root{--vh:100vh; --col:min(100vw - 64px, 680px); --frame-h:min(var(--vh) - 48px, 1160px); --frame-pad:calc((var(--vh) - var(--frame-h)) / 2)}
+  body{display:flex;flex-direction:column;justify-content:center;height:var(--vh);font-size:16px}
+  .app{height:var(--frame-h);width:100%;max-width:var(--col);gap:10px}
+  .sheet-in,.dock-in{max-width:none}
+  .sheet-in{max-width:var(--col)}
+  .dock{left:50%;right:auto;bottom:max(var(--frame-pad), calc(env(safe-area-inset-bottom,0px) + 8px));width:var(--col);transform:translateX(-50%);
+    border:1px solid var(--line);border-radius:var(--r);padding:10px 16px 12px;box-shadow:0 8px 30px rgb(0 0 0 / .06)}
   /* the day opens inside the same frame, so a long day scrolls away under the ribbon card, not past it;
      place and records cover the ribbon and use the whole height, starting where the frame starts */
   .sheet{top:var(--frame-pad);bottom:var(--frame-pad)}
   .sheet:not(.open){transform:translateY(calc(100% + var(--frame-pad)))} /* slides in from the screen's edge */
   .place-sheet,.rec-sheet{top:0;bottom:0;padding-top:calc(10px + max(var(--frame-pad), env(safe-area-inset-top,0px)))}
+
+  /* header */
+  .place b{font-size:30px}
+  .place b::after{font-size:17px}
+  .place small{font-size:12px}
+  .when .rel{font-size:15px}
+  .when .span{font-size:19px}
+  .status,.retry{font-size:13px}
+  .recbtn{width:32px;height:32px}
+  .recbtn svg{width:18px;height:18px}
+
+  /* ten days: bigger type, the bar fills the middle */
+  .row,.colhead{grid-template-columns:84px 40px minmax(0,1fr) 76px 64px;gap:12px;padding-inline:20px}
+  .colhead{font-size:11px;padding-block:8px}
+  .dd b{font-size:20px}
+  .dd small{font-size:13px}
+  .row svg{width:38px;height:38px}
+  .tt{gap:10px}
+  .tt b{font-size:24px}
+  .tt span{font-size:16px}
+  .tt i{height:6px;border-radius:3px;max-width:none}
+  .pr,.wd{font-size:15px}
+
+  /* day view */
+  .back{font-size:18px;padding:8px 14px}
+  .steps button{width:42px;height:42px;font-size:18px}
+  .dh{font-size:23px}
+  .dsum{font-size:15px}
+  .ht th{font-size:11px;padding:7px 12px}
+  .ht td{height:27px;padding:0 12px;font-size:15px}
+  .ht td:nth-child(1){width:40px}
+  .ht td:nth-child(2){width:34px}
+  .ht td:nth-child(2) svg{width:24px;height:24px}
+  .ht .ar{width:16px;margin-left:6px}
+  .ins .k{font-size:12px}
+  .ins .v{font-size:22px}
+  .ins .s{font-size:14px}
+  .note{font-size:13px}
+
+  /* records */
+  .rrow{height:40px;grid-template-columns:18px 70px minmax(0,1fr) auto;gap:14px;padding:9px 16px 0;font-size:15px}
+  .rv{font-size:17px}
+  .rk,.rr{font-size:13px}
+  .sub{font-size:13px}
+
+  /* ribbon card */
+  .q{font-size:15px;padding:8px 16px}
 }
 @supports (height:100dvh){@media (min-width:700px) and (min-height:700px){:root{--vh:100dvh}}}
 
