@@ -13,7 +13,8 @@ export function renderRow(n, { today, getDay }) {
   const measured = ok && !!x.stn;
   const cls = ["row", n === today ? "today" : n < today ? "past" : "", n < today && ok ? (measured ? "meas" : "model") : "", l ? "lm" : ""].filter(Boolean).join(" ");
   const pr = ok && x.pr !== null ? x.pr : null;
-  const prc = pr === null ? "–" : pr < 0.1 ? "0 mm" : `${fmt(pr, 1)} mm`;
+  // whole millimetres from 10 mm up: "123 mm" fits the column where "123,4 mm" would not
+  const prc = pr === null ? "–" : pr < 0.1 ? "0 mm" : `${fmt(pr, pr >= 9.95 ? 0 : 1)} mm`;
   const pcls = pr === null || pr < 0.1 ? "pr" : x.cond === "snow" ? "pr snowy" : "pr wet";
   const bar = h("i");
   if (ok && x.tmin !== null && x.tmax !== null) bar.style.background = `linear-gradient(90deg,${tempColor(x.tmin)},${tempColor(x.tmax)})`;
