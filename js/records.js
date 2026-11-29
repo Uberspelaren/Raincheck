@@ -1,5 +1,7 @@
-// Weather records for a place ("topplistan"): warmest, coldest, rainiest, snowiest, windiest day, whitest julafton.
-// Pure: no DOM, no fetch. Built from Open-Meteo's ERA5 archive, daily values, 1940 to about a week ago.
+// Weather records for a place ("topplistan"): warmest, coldest, rainiest, snowiest day, deepest snow, whitest
+// julafton, windiest day. Pure: no DOM, no fetch. Built from Open-Meteo's ERA5 archive, daily values, 1940 to
+// about a week ago. Snow depth is the one value the day view takes from an SMHI station where one is near, so
+// the snow-depth lists take it from there too (see withMeasured), and a record and its day agree.
 //
 // The range is fetched in five-year chunks, newest first, so the list shows after the first answer
 // and a failure keeps what came before. Each chunk is reduced to a short top list per category and only
@@ -31,6 +33,8 @@ export const CATS = [
   { id: "cold", title: "Kallaste dagen", field: "tmin", dir: -1, unit: "°", digits: 1, limit: LIMITS.t },
   { id: "rain", title: "Regnigaste dagen", field: "rain", dir: 1, unit: "mm regn", digits: 1, limit: LIMITS.p, min: 0.1 },
   { id: "snow", title: "Snöigaste dagen", field: "snowf", dir: 1, unit: "cm nysnö", digits: 0, limit: LIMITS.snowf, min: 0.5 },
+  // snow lies for weeks: one entry per winter, not five days of the same snow cover
+  { id: "depth", title: "Djupaste snön", field: "depth", dir: 1, unit: "cm snö", digits: 0, limit: LIMITS.depth, min: 1, gap: 120 },
   { id: "xmas", title: "Vitaste julafton", field: "depth", dir: 1, unit: "cm snö", digits: 0, limit: LIMITS.depth, min: 1, only: isJulafton },
   { id: "gust", title: "Blåsigaste dagen", field: "gust", dir: 1, unit: "m/s i byar", digits: 0, limit: LIMITS.w },
 ];
@@ -47,12 +51,14 @@ export function chunksUntil(last) {
   return out.reverse();
 }
 
-/** Sort by value (best first, the newer day on a tie), then keep entries at least MIN_GAP_DAYS apart. */
+const gapOf = (cat) => cat.gap ?? MIN_GAP_DAYS;
+
+/** Sort by value (best first, the newer day on a tie), then keep entries at least the category's gap apart. */
 export function pickTop(entries, cat, n = TOP_N) {
   const sorted = entries.slice().sort((a, b) => cat.dir * (b.v - a.v) || b.n - a.n);
   const out = [];
   for (const e of sorted) {
-    if (out.some((o) => Math.abs(o.n - e.n) < MIN_GAP_DAYS)) continue;
+    if (out.some((o) => Math.abs(o.n - e.n) < gapOf(cat))) continue;
     out.push(e);
     if (out.length >= n) break;
   }
@@ -104,6 +110,9 @@ export function cleanRecords(obj) {
   const chunks = {};
   for (const [key, c] of Object.entries(obj.chunks).slice(0, 40)) {
     if (!/^\d{4}$/.test(key) || !c || typeof c !== "object") continue;
+    // stored before a category existed: its lists are shown and the block is fetched whole once more, so the
+    // new list covers every year
+    const refetch = c.refetch === true || !CATS.every((cat) => c.lists && typeof c.lists === "object" && cat.id in c.lists);
     const lists = {};
     for (const cat of CATS) {
       const l = Array.isArray(c.lists?.[cat.id]) ? c.lists[cat.id].slice(0, KEEP + EDGE_KEEP) : [];
@@ -115,7 +124,8 @@ export function cleanRecords(obj) {
       lists,
       last: strict(c.last, START_N, 200000),
       at: num(c.at, 0, 1e14) ?? 0,
-      complete: c.complete === true,
+      complete: c.complete === true && !refetch,
+      refetch,
       days: num(c.days, 0, 4000) ?? 0,
     };
   }
@@ -124,7 +134,7 @@ export function cleanRecords(obj) {
 
 /** Does this chunk need a fetch? Complete chunks never again; the open one after OPEN_CHUNK_TTL_MS. */
 export function chunkStale(stored, chunk, now) {
-  if (!stored) return true;
+  if (!stored || stored.refetch) return true;
   if (stored.complete) return false;
   // its years ended: one top-up right away (stored before the end), then at most daily until its last days are in
   if (chunk.complete) return stored.at < (chunk.to + 1) * 864e5 || now - stored.at > 864e5;
@@ -139,7 +149,7 @@ export function chunkStale(stored, chunk, now) {
  */
 export function reduceCandidates(cands, cat, from, to) {
   const spaced = pickTop(cands, cat, KEEP);
-  const W = 2 * MIN_GAP_DAYS - 1;
+  const W = 2 * gapOf(cat) - 1;
   const edge = cands.filter((e) => (e.n - from < W || to - e.n < W) && !spaced.includes(e));
   edge.sort((a, b) => cat.dir * (b.v - a.v) || b.n - a.n);
   return [...spaced, ...edge.slice(0, EDGE_KEEP)];
@@ -159,10 +169,13 @@ export function mergeLists(a, b, from, to) {
  * The view: final top lists over every stored chunk, and which years they cover.
  * `chunks` = stored chunks keyed by start year; `plan` = chunksUntil(...).
  */
-export function recordsView(stored, plan) {
+export function recordsView(stored, plan, measured = null) {
   const have = plan.filter((c) => stored?.chunks?.[c.key]);
   const lists = {};
-  for (const cat of CATS) lists[cat.id] = pickTop(have.flatMap((c) => stored.chunks[c.key].lists[cat.id] || []), cat);
+  for (const cat of CATS) {
+    const model = have.flatMap((c) => stored.chunks[c.key].lists[cat.id] || []);
+    lists[cat.id] = pickTop(withMeasured(model, cat, measured?.[cat.field]), cat);
+  }
   const years = have.map((c) => +c.key);
   const lastN = Math.max(...have.map((c) => stored.chunks[c.key].last ?? c.from), -Infinity);
   return {
@@ -173,8 +186,26 @@ export function recordsView(stored, plan) {
     toYear: Number.isFinite(lastN) ? dt(lastN).getUTCFullYear() : null,
     through: Number.isFinite(lastN) ? lastN : null,
     complete: have.length === plan.length,
+    measured: CATS.some((cat) => measured?.[cat.field]?.size > 0),
     // older years still to come (not just the newest block): the sheet then says "än så länge"
     olderMissing: have.length > 0 && plan.some((c) => !stored.chunks[c.key] && c.from < Math.min(...have.map((h) => h.from))),
   };
 }
 
+
+/**
+ * A category's candidates with measured station values in place of the model's, the rule the day view uses:
+ * a day the station measured counts with its measured value (also when the model left it out), every other
+ * day keeps the model's. `measured` is a Map day number -> value, or null for none.
+ */
+export function withMeasured(model, cat, measured) {
+  if (!measured || !measured.size) return model;
+  const out = model.filter((e) => !measured.has(e.n));
+  for (const [n, raw] of measured) {
+    if (cat.only && !cat.only(n)) continue;
+    const v = strict(raw, ...cat.limit);
+    if (v === null || (cat.min !== undefined && v < cat.min)) continue;
+    out.push({ n, v });
+  }
+  return out;
+}

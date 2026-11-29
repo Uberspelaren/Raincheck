@@ -1,7 +1,7 @@
 // Service worker: the app shell opens offline. Network first, so a deploy reaches the phone at once;
 // the cache is only the offline fallback. Weather API calls are not touched (the app caches those
 // in IndexedDB). Entries are cached one by one, so one failure cannot break the install.
-const CACHE = "raincheck-v6";
+const CACHE = "raincheck-v7";
 const NET_TIMEOUT_MS = 3000;
 const SLOW_MS = 30000; // after a timeout, serve cached files at once for a while
 let slowUntil = 0;

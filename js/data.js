@@ -4,12 +4,14 @@
 // History:   cache -> Open-Meteo archive by month (lazily) -> snapshot -> "–".
 // Normals:   cache -> snapshot -> Open-Meteo archive (30 years, once per place).
 // Records:   cache (shown at once) -> Open-Meteo archive in five-year chunks, newest first; a failure keeps what came before.
+//            Snow depth: measured at the nearest SMHI station where there is one, like the day view.
 // Nothing here throws to the UI: every outcome is a status with a Swedish line.
-import { hasData, localParts, mergeDay, monthsBetween, todayIn, validTimeZone, MON, cleanNormals } from "./model.js";
+import { hasData, localParts, mergeDay, monthsBetween, todayIn, validTimeZone, MON, cleanNormals, START_N } from "./model.js";
 import * as om from "./providers/openmeteo.js";
 import * as met from "./providers/met.js";
 import * as snap from "./providers/snapshot.js";
 import { StationLayer, overlayStation } from "./stations.js";
+import { P as SMHI_P } from "./providers/smhi.js";
 import { chunksUntil, chunkStale, cleanRecords, mergeLists, recordsView, RECORDS_START_YEAR as RECORDS_FIRST_YEAR } from "./records.js";
 
 export const FORECAST_TTL_MS = 3600e3;
@@ -28,6 +30,7 @@ export const RECORDS_UNITS_PER_HOUR = 24;
 export const RECORDS_UNITS_PER_DAY = 36;
 export const NORMALS_UNITS = 6;
 const SENT_KEY = ["*", "archiveSent"]; // not per place: the quota is per IP
+export const RECORDS_MEASURED_TTL_MS = 6 * 3600e3; // station snow depth for the records is looked over again after this
 export const RECORDS_RETRY_MS = 10 * 60e3; // after a failed records fetch, wait before asking again (the retry button skips it)
 
 export class WeatherData {
@@ -230,6 +233,7 @@ export class WeatherData {
     const place = this.place;
     try {
       const changed = await this.stations.ensure(from, to, this.today());
+      if (changed) this._recMeasured = null; // the records look again, so they never lag behind the day view
       if (changed && this.place === place) this.onChange("days");
     } catch (e) { this.log("stations", e); }
   }
@@ -312,7 +316,16 @@ export class WeatherData {
       const stored = cleanRecords(await this.safe(() => this.cache.getMeta(place.id, "records"))) || { v: 1, chunks: {} };
       if (!alive()) return;
       const plan = chunksUntil(this.today() - om.ARCHIVE_LAG_DAYS);
-      const show = (extra) => { if (!alive()) return; this.records = { ...recordsView(stored, plan), ...extra }; this.onChange("records"); };
+      let measured = null;
+      const show = (extra) => { if (!alive()) return; this.records = { ...recordsView(stored, plan, measured), ...extra }; this.onChange("records"); };
+      // station snow depth comes from SMHI, not Open-Meteo: it loads beside the chunks and redraws the lists when
+      // in, keeping whatever the sheet says at that moment
+      this.recordsMeasured().then((m) => {
+        if (!m || !alive() || !this.records) return;
+        measured = m;
+        this.records = { ...this.records, ...recordsView(stored, plan, measured) };
+        this.onChange("records");
+      });
       /** What is missing, in words: newer years than the stored ones, or older ones. Null when nothing is. */
       const missingText = (what = "kunde inte hämtas just nu") => {
         const v = recordsView(stored, plan);
@@ -334,7 +347,8 @@ export class WeatherData {
       for (const c of todo) {
         // a block already stored is only topped up with the days after its last one, never fetched whole again
         const have = stored.chunks[c.key];
-        const from = have && Number.isFinite(have.last) ? have.last + 1 : c.from;
+        // (one stored before a list was added is fetched whole once: `refetch`)
+        const from = have && !have.refetch && Number.isFinite(have.last) ? have.last + 1 : c.from;
         let r = { lists: {}, last: null, days: 0 };
         if (from <= c.to) {
           const wait = await this.archiveWait();
@@ -368,7 +382,7 @@ export class WeatherData {
         // a finished block is complete only once its last days are in (ERA5 may lag a little at the border)
         const complete = c.complete && last !== null && last >= c.to - 3;
         stored.chunks[c.key] = have
-          ? { lists: mergeLists(have.lists, r.lists, c.from, c.to), last, days: have.days + r.days, at: this.now(), complete }
+          ? { lists: mergeLists(have.lists, r.lists, c.from, c.to), last, days: have.refetch ? r.days : have.days + r.days, at: this.now(), complete }
           : { lists: r.lists, last, days: r.days, at: this.now(), complete };
         await this.safe(() => this.cache.setMeta(place.id, "records", stored));
         if (!alive()) return;
@@ -385,6 +399,35 @@ export class WeatherData {
       this.onChange("records");
     }).finally(() => { if (this._recInflight === p) this._recInflight = null; }).then(() => (this.place === place ? this.records : null));
     this._recInflight = p;
+    return p;
+  }
+
+  /** Measured snow depth for the records, every day of ERA5's range since 1940, by the day view's rule
+   *  ({ depth: Map }), or null outside SMHI's reach or on a failure (the lists then stay the model's).
+   *  One run at a time per place; a complete result is kept 6 h, or until the day view loads more. Never rejects. */
+  recordsMeasured() {
+    const place = this.place, today = this.today();
+    const memo = this._recMeasured;
+    if (memo && memo.place === place && memo.today === today && this.now() - memo.at < RECORDS_MEASURED_TTL_MS) return Promise.resolve(memo.m);
+    if (this._recMeasuredP && this._recMeasuredP.place === place) return this._recMeasuredP.p;
+    const last = today - om.ARCHIVE_LAG_DAYS; // the records' own range, so the list and its subtitle agree
+    const p = (async () => {
+      let complete = true;
+      // ten years per call, so the day view's own station requests get a turn in between and no single
+      // pass over the days holds the page up
+      for (let from = START_N; from <= last; from += 3653) {
+        await this.stations.ensure(from, Math.min(from + 3652, last), today, [SMHI_P.depth]);
+        if (this.place !== place) return null;
+        if (this.stations.status !== "ok") complete = false;
+        if (this.stations.status === "failed") break; // what is loaded is used; the next run asks again
+      }
+      const depth = this.stations.measuredDays(SMHI_P.depth, START_N, last, today);
+      const m = depth.size ? { depth } : null;
+      if (complete) this._recMeasured = { place, today, at: this.now(), m };
+      return m;
+    })().catch((e) => { this.log("records-stations", e); return null; })
+      .finally(() => { if (this._recMeasuredP?.p === p) this._recMeasuredP = null; });
+    this._recMeasuredP = { place, p };
     return p;
   }
 

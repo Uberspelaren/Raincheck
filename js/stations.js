@@ -71,7 +71,7 @@ export class StationLayer {
       .map((s) => ({ s, km: haversineKm(this.place, s) }))
       .filter((x) => x.km <= this.smhi.MAX_KM)
       .sort((a, b) => a.km - b.km)
-      .map((x) => x.s);
+      .map((x) => ({ ...x.s, km: x.km }));
     this._near = { list: this._list.stations, stations };
     return stations;
   }
@@ -117,7 +117,18 @@ export class StationLayer {
     return out;
   }
   // hourly precipitation: only the nearest station (its archive can be large, and many stations have gaps)
-  candidates(p, n) { return this.smhi.stationsFor(this.near(), this.place, p, n).slice(0, p === smhi.P.prh ? 1 : MAX_CANDIDATES); }
+  // (near() is sorted by distance and carries km, so this is stationsFor without recomputing distances: the
+  // records ask for every day since 1940)
+  candidates(p, n) {
+    const max = p === smhi.P.prh ? 1 : MAX_CANDIDATES, out = [];
+    for (const s of this.near()) {
+      const r = s.p[p];
+      if (!r || n < r[0] || n > r[1] + 1) continue;
+      out.push(s);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
   value(p, id, n, today) {
     const iso = isoOf(n);
     for (const period of this.periods(p, n, today)) {
@@ -155,7 +166,7 @@ export class StationLayer {
     const old = mem || (stored ? { at: stored.at, values: new Map(Object.entries(stored.values)), last: stored.last ?? lastKey(stored.values) } : null);
     if (stored && old) this.series.set(k, old);
     if (old && !this.stale(period, old, needIso)) return old.values;
-    if (this._failed || this.failedRecently(k)) return old?.values || null;
+    if (this._failed || this.failedRecently(k)) { this._incomplete = true; return old?.values || null; }
     try {
       let values;
       try {
@@ -180,13 +191,21 @@ export class StationLayer {
     }
   }
 
-  /** Fetch what is needed to overlay measured values on past days in [from, to]. Never rejects. */
-  async ensure(from, to, today) {
+  /** Fetch what is needed to overlay measured values on past days in [from, to] (for `params`, by default all
+   *  of them). Runs one at a time, so the records and the day view never fetch the same series twice. Never rejects. */
+  ensure(from, to, today, params = smhi.HISTORY_PARAMS) {
+    const run = (this._queue || Promise.resolve()).then(() => this._ensure(from, to, today, params));
+    this._queue = run.catch(() => {});
+    return run;
+  }
+  async _ensure(from, to, today, params) {
     const place = this.place;
+    this.status = null; // set to "ok" only when every series it needed is in (the records keep only such a result)
+    this._incomplete = false;
     to = Math.min(to, today - 1);
     if (to < from) return false;
     if (!(await this.list()) || this.place !== place) return false;
-    if (!this.near().length) return false; // outside Sweden or no station nearby: the model it is
+    if (!this.near().length) { this.status = "ok"; return false; } // outside Sweden or no station nearby: the model it is
     this._failed = false;
     let changed = false;
     const tried = new Set();
@@ -194,7 +213,7 @@ export class StationLayer {
     // later rounds: the next station where the nearer ones had no value that day
     for (let round = 0; round < MAX_CANDIDATES && !this._failed; round++) {
       const jobs = new Map(); // key -> [p, id, period, needIso]
-      for (const p of smhi.HISTORY_PARAMS) {
+      for (const p of params) {
         for (let n = from; n <= to; n++) {
           const cands = this.candidates(p, n);
           let st = null;
@@ -227,8 +246,25 @@ export class StationLayer {
       }
     }
     if (changed) this.memo = new Map();
-    this.status = this._failed ? "failed" : "ok";
+    this.status = this._failed ? "failed" : this._incomplete ? "partial" : "ok";
     return changed;
+  }
+
+  /** The measured value of parameter p on past day n (sync, from what is loaded): the nearest station that
+   *  has one, as the day view takes it. Null when none does. */
+  measured(p, n, today) {
+    if (n >= today || !this._list || !this.place) return null;
+    for (const st of this.candidates(p, n)) {
+      const v = this.value(p, st.id, n, today);
+      if (v !== null) return { v, st };
+    }
+    return null;
+  }
+  /** Measured values of parameter p over past days [from, to]: day number -> value. */
+  measuredDays(p, from, to, today) {
+    const out = new Map();
+    for (let n = from; n <= Math.min(to, today - 1); n++) { const m = this.measured(p, n, today); if (m) out.set(n, m.v); }
+    return out;
   }
 
   /** Measured fields for past day n (sync, from what is loaded), or null. */
@@ -238,15 +274,14 @@ export class StationLayer {
     const out = { src: {} };
     let any = false;
     for (const p of smhi.HISTORY_PARAMS) {
-      for (const st of this.candidates(p, n)) {
-        const v = this.value(p, st.id, n, today);
-        if (v === null) continue;
+      const m = this.measured(p, n, today);
+      if (m) {
+        const { v, st } = m;
         const s = { name: st.name, km: Math.round(st.km * 10) / 10 };
         const hourly = smhi.HOURLY.get(p);
         if (hourly) { (out.hourly ||= {})[hourly.field] = v; (out.src.hourly ||= {})[hourly.field] = s; }
         else { out[FIELD[p]] = v; out.src[FIELD[p]] = s; }
         any = true;
-        break;
       }
     }
     // a nearby daily sum beats hourly values from a station much farther away

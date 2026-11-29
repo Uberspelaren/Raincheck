@@ -21,7 +21,7 @@ export function renderCategory(cat, list, { today, busy }) {
       h("b", { class: `rv mono ${cat.id}` }, value(cat, e.v)),
       h("span", { class: "rd" }, dayStr(e.n)),
       h("span", { class: "rr" }, ago(e.n, today)))));
-  const empty = busy ? "Hämtar…" : cat.id === "xmas" ? "Ingen julafton med snö i datan." : "Inga värden ännu.";
+  const empty = busy ? "Hämtar…" : cat.id === "xmas" ? "Ingen julafton med snö i datan." : cat.id === "depth" ? "Ingen snö i datan." : "Inga värden ännu.";
   return h("section", { class: "rcat" },
     h("h2", { class: "sub" }, cat.title, cat.unit === "°" ? null : h("small", null, cat.unit)),
     items.length ? h("ol", { class: "rlist" }, items) : h("p", { class: "note left" }, empty));
@@ -34,11 +34,12 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, 
     if (!isOpen()) return;
     const v = getView(), place = getPlace();
     $("rh").textContent = `Rekord · ${place.name}`;
-    $("recSub").textContent = v && v.fromYear
+    $("recSub").textContent = (v && v.fromYear
       ? (!v.olderMissing
         ? `Dygnsvärden ${v.fromYear}–${v.toYear}, ERA5-modellen via Open-Meteo.`
         : `Än så länge ${v.fromYear}–${v.toYear} av 1940–${v.toYear}. ERA5-modellen via Open-Meteo.`)
-      : "Dygnsvärden sedan 1940, ERA5-modellen via Open-Meteo.";
+      : "Dygnsvärden sedan 1940, ERA5-modellen via Open-Meteo.")
+      + (v?.measured ? " Snödjup uppmätt vid SMHI:s stationer där det finns, som i dagvyn." : "");
     const st = $("recStatus"), text = v?.text || "";
     st.classList.toggle("empty", !text);
     st.classList.toggle("pending", !!v?.busy);

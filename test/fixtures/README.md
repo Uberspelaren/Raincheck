@@ -24,11 +24,12 @@ Derived:
 
 ## smhi/
 
-Real SMHI metobs answers, fetched 2026-11-28:
+Real SMHI metobs answers, fetched 2026-11-28 (unless noted):
 
 - `latest-hour-{1,3,4,21}.json`: all stations, latest hour (15:00 UTC). Tests that use them set the clock to 2026-11-28 15:20 UTC.
 - `98230-<p>-latest-months.json`: Stockholm-Observatoriekullen A, parameters 1, 2, 5, 8, 19, 20.
 - `98230-<p>-corrected-archive.csv`: the same station, daily parameters, cut to the header, the first 4 data rows and 2025-10-01..2026-07-31.
+- `98210-8-corrected-archive.csv`: Stockholm-Observatoriekullen (the older station at the same place), snow depth, fetched 2026-11-29 and cut to the header and Feb 1979, Dec 1981, Dec 2010 and Dec 2012–Jan 2013 (2012-12-24: 0.40 m, G; 1979 and 1981: Y, so not used).
 - `parameter-<p>.json`: parameter metadata trimmed to stations near Stockholm; `stations.json` is the station list built from them by `scripts/smhi-stations.mjs`.
 
 Any other station id answers 404.
