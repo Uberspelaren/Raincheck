@@ -10,7 +10,7 @@ import { createNet, FetchError } from "../js/net.js";
 import { MemoryCache } from "../js/cache.js";
 import { WeatherData } from "../js/data.js";
 import * as smhi from "../js/providers/smhi.js";
-import { overlayStation, NOW_TTL_MS } from "../js/stations.js";
+import { overlayStation, measuredCond, NOW_TTL_MS } from "../js/stations.js";
 import { buildStationList, run as runStations, ACTIVE } from "../scripts/smhi-stations.mjs";
 import { cleanPlace, dayNum, hasData, STOCKHOLM } from "../js/model.js";
 import { fixture, mockFetch, FIX, FIXTURE_NOW } from "./helpers/fixtures.mjs";
@@ -262,7 +262,7 @@ test("days between the archive's end and today-100 come from latest-months", asy
 test("an archive series is fetched again when a day after its last date is wanted and it is a day old", async () => {
   const cache = new MemoryCache();
   const k = (p) => `s:${p}:98230:archive:Europe/Stockholm`;
-  const seed = async (at) => { for (const p of [20, 19, 5, 8, 2]) await cache.setMeta("_smhi", k(p), { at, last: "2025-12-01", values: { "2025-12-01": 1 } }); };
+  const seed = async (at) => { for (const p of [20, 19, 5, 8, 2, 7]) await cache.setMeta("_smhi", k(p), { at, last: "2025-12-01", values: { "2025-12-01": 1 } }); };
   // stored an hour ago: kept as is, no request
   await seed(FIXTURE_NOW - 3600e3);
   let s = await layerWith({ cache });
@@ -352,4 +352,70 @@ test("corrected archive: precipitation and snow depth need quality G; daily max/
   assert.equal(pr.get("2025-12-25"), 1.2);
   assert.equal(smhi.parseArchiveCsv(t, smhi.P.tmax, TZ).get("2025-12-24"), 3.1);
   assert.equal(overlayStation(undefined, JUL, { pr: 2, src: { pr: { name: "B", km: 3 } } }).src, "smhi", "no model day behind it");
+});
+
+/* ---------- hourly precipitation (Henrik: "3,8 mm uppe till vänster men inget timme för timme") ---------- */
+test("hourly precipitation: SMHI's hour sums land on local hours; the repeated DST hour adds up", () => {
+  const j = smhi.parseMonthsJson(fixture("smhi/98230-7-latest-months.json"), smhi.P.prh, TZ);
+  const day = j.get("2026-11-20");
+  assert.ok(Array.isArray(day) && day.length === 24);
+  const autumn = { value: [
+    { date: Date.parse("2026-10-25T00:00:00Z"), value: "0.4", quality: "G" }, // 02:00 CEST
+    { date: Date.parse("2026-10-25T01:00:00Z"), value: "0.3", quality: "G" }, // 02:00 CET, the same wall hour
+  ] };
+  assert.equal(smhi.parseMonthsJson(autumn, smhi.P.prh, TZ).get("2026-10-25")[2], 0.7);
+  assert.equal(smhi.smhiValue(smhi.P.prh, "-1"), 0);
+});
+
+test("overlay: measured hourly precipitation fills the hours and gives the day's total", () => {
+  const n = dayNum("2026-06-19");
+  const model = { date: "2026-06-19", n, tmax: 26, tmin: 14, mean: 20, pr: 0, snowf: 0, depth: 0, wind: 4, gust: 10, dir: 0, cond: "sun", src: "om-archive", fetchedAt: 0,
+    hours: Array.from({ length: 24 }, () => ({ t: 20, p: 0, w: 3, g: 5, dir: 0, cond: "sun" })) };
+  const A = { name: "A", km: 1.6 }, B = { name: "B", km: 9 };
+  const hourP = Array.from({ length: 24 }, (_, h) => (h === 16 ? 3.1 : h === 17 ? 0.7 : 0));
+  const o = overlayStation(model, n, { tmax: 26, pr: 0, hourP, src: { tmax: A, pr: A, hourP: B } });
+  assert.equal(o.pr, 3.8, "00–24 local, from the hours shown");
+  assert.equal(o.prKind, "hourly");
+  assert.deepEqual(o.stn.pr, B);
+  assert.equal(o.stn.hourP, undefined);
+  assert.equal(o.hours[16].p, 3.1); assert.equal(o.hours[16].pMeasured, true); assert.equal(o.hours[16].cond, "rain");
+  assert.equal(o.hours[16].t, 20, "the model temperature stays");
+  assert.equal(o.hours[3].cond, "sun");
+  // without the hours: the 06–06 UTC daily sum, marked as such; the model hours stay as they were
+  const d = overlayStation(model, n, { pr: 3.8, src: { pr: A } });
+  assert.equal(d.pr, 3.8); assert.equal(d.prKind, "daily");
+  assert.equal(d.hours, model.hours);
+  assert.equal(overlayStation(model, n, { tmax: 25, src: { tmax: A } }).prKind, undefined);
+});
+
+test("measuredCond: the hour's symbol agrees with what the station measured", () => {
+  assert.equal(measuredCond("sun", 0.5, 18), "rain");
+  assert.equal(measuredCond("cloud", 1, -3), "snow");
+  assert.equal(measuredCond("snow", 0.4, 2), "snow");
+  assert.equal(measuredCond("rain", 0, 10), "cloud");
+  assert.equal(measuredCond("part", 0.1, 10), "part", "a trace is not a rainy hour");
+  assert.equal(measuredCond(null, 0.6, null), "rain");
+});
+
+test("past days: hourly precipitation from the nearest station sets the total, and only a whole day counts", async () => {
+  const { data, calls } = await make({});
+  const y = dayNum("2026-11-27");
+  await data.ensureHistory(y - 1, y);
+  const d = data.day(y);
+  assert.ok(calls.some((u) => u.includes("/parameter/7/station/98230/period/latest-months")));
+  const sum = Math.round(d.hours.reduce((a, h) => a + (h && h.p ? h.p : 0), 0) * 10) / 10;
+  assert.equal(d.prKind, "hourly");
+  assert.equal(d.pr, sum, "the total is the sum of the hours shown");
+  assert.ok(d.hours.every((h) => h && h.pMeasured));
+  // today's hours are incomplete: no hourly total for today (and today is model anyway)
+  assert.equal(data.day(dayNum("2026-11-28")).prKind, undefined);
+});
+
+test("day view: SMHI's daily precipitation is labelled with its local hours", async () => {
+  const { dailyPrHours, stationLine } = await import("../js/ui/sheet.js");
+  assert.equal(dailyPrHours(dayNum("2026-06-19"), "Europe/Stockholm"), "08–08");
+  assert.equal(dailyPrHours(dayNum("2025-12-24"), "Europe/Stockholm"), "07–07");
+  const A = { name: "A", km: 1.6 }, B = { name: "B", km: 18 };
+  assert.equal(stationLine({ tmax: A, pr: B }, "nederbörd kl 08–08 till nästa dag"), "Uppmätt vid A, 1,6 km (max) och B, 18 km (nederbörd kl 08–08 till nästa dag)");
+  assert.equal(stationLine({ tmax: A, hours: A }), "Uppmätt vid A, 1,6 km");
 });

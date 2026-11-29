@@ -5,12 +5,15 @@
 //  19 air temperature, daily min           20 air temperature, daily max
 //   5 precipitation, daily sum (06–06 UTC) 8 snow depth, daily at 06 UTC (metres)
 //   4 wind speed, 10-min mean, hourly     21 wind gust, hourly max     3 wind direction, 10-min mean
+//   7 precipitation, hourly sum (the hour ending at the time given, like Open-Meteo's hourly precipitation)
 import { FetchError } from "../net.js";
 import { cleanText, dayNum, haversineKm, localParts, num, LIMITS } from "../model.js";
 
 export const SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0";
-export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, depth: 8, wind: 4, gust: 21, dir: 3 };
-export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, P.t];
+export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, prh: 7, depth: 8, wind: 4, gust: 21, dir: 3 };
+export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, P.t, P.prh];
+/** Parameters measured every hour: their series hold 24 values per local day. */
+export const HOURLY = new Set([P.t, P.prh]);
 export const NOW_PARAMS = [P.t, P.wind, P.gust, P.dir];
 export const MAX_KM = 30;
 export const NOW_MAX_AGE_MS = 2 * 3600e3;
@@ -21,7 +24,7 @@ export function smhiValue(p, raw) {
   const v = typeof raw === "string" ? Number(raw.trim()) : raw;
   switch (p) {
     case P.t: case P.mean: case P.tmin: case P.tmax: return num(v, ...LIMITS.t);
-    case P.pr: return num(v, ...LIMITS.p);
+    case P.pr: case P.prh: return num(v, ...LIMITS.p);
     case P.depth: { const m = num(v, 0, 20); return m === null ? null : Math.round(m * 1000) / 10; }
     case P.wind: case P.gust: return num(v, ...LIMITS.w);
     case P.dir: return num(v, ...LIMITS.dir);
@@ -123,9 +126,11 @@ function collect(p, tz) {
       const v = smhiValue(p, raw);
       if (v === null || !Number.isFinite(ms)) return;
       const lp = localParts(ms, tz);
-      if (p === P.t) {
+      if (HOURLY.has(p)) {
         let a = m.get(lp.iso); if (!a) { a = new Array(24).fill(null); m.set(lp.iso, a); }
+        // the hour repeated when DST ends: temperature keeps the first reading, precipitation adds both
         if (a[lp.hour] === null) a[lp.hour] = v;
+        else if (p === P.prh) a[lp.hour] = Math.round((a[lp.hour] + v) * 10) / 10;
       } else m.set(lp.iso, v);
     },
   };
