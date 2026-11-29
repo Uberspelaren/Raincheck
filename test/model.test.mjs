@@ -296,7 +296,7 @@ test("daySymbol: summer uses the long day, polar night and no place use 06–17,
   assert.equal(daySymbol(null, STOCKHOLM, "Europe/Stockholm"), null);
 });
 
-test("daySymbol: the answer is cached per day and recomputed when the place changes", () => {
+test("daySymbol: recomputed when the place changes", () => {
   const d = dayWith("2026-12-03", hoursOf("sun", Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((h) => [h, "cloud"]))));
   assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
   assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
@@ -304,4 +304,50 @@ test("daySymbol: the answer is cached per day and recomputed when the place chan
   const east = cleanPlace({ name: "Öst", lat: 10, lon: 150, timezone: "Europe/Stockholm" });
   assert.equal(daySymbol(d, east, "Europe/Stockholm"), "cloud");
   assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
+});
+
+test("daySymbol: a large amount never sits next to a sun, even when no hour is wet (station pr, daily code)", () => {
+  const dry = hoursOf("sun", {});
+  assert.equal(daySymbol({ ...dayWith("2026-12-04", dry, { pr: 46 }), cond: "rain" }, STOCKHOLM, "Europe/Stockholm"), "rain");
+  assert.equal(daySymbol({ ...dayWith("2026-12-04", dry, { pr: 8 }), cond: "snow" }, STOCKHOLM, "Europe/Stockholm"), "snow");
+  // dry hours and a dry daily code (a measured amount over model hours): by temperature
+  assert.equal(daySymbol({ ...dayWith("2026-12-04", dry, { pr: 7 }), cond: "sun" }, STOCKHOLM, "Europe/Stockholm"), "rain");
+  assert.equal(daySymbol({ ...dayWith("2026-12-04", dry, { pr: 7 }), cond: "sun", tmax: -3, tmin: -8 }, STOCKHOLM, "Europe/Stockholm"), "snow");
+  assert.equal(daySymbol({ ...dayWith("2026-12-04", dry, { pr: 4.9 }), cond: "rain" }, STOCKHOLM, "Europe/Stockholm"), "sun");
+});
+
+test("daySymbol: clear night hours (MET's moon) count as clear inside the window, also in polar night", () => {
+  const kiruna = cleanPlace({ name: "Kiruna", lat: 67.85, lon: 20.23, timezone: "Europe/Stockholm" });
+  const moonDay = hoursOf("moon", { 8: "cloud", 9: "cloud" });
+  assert.equal(daySymbol(dayWith("2026-12-20", moonDay), kiruna, "Europe/Stockholm"), "sun");
+  assert.equal(daySymbol(dayWith("2026-12-03", hoursOf("moon", { 10: "cloud" })), null, null), "sun");
+  // MET from day 3: 6-hourly entries only (00, 06, 12, 18), p unknown
+  const met = Array.from({ length: 24 }, (_, i) => (i % 6 ? null : { t: 5, p: null, w: 3, cond: i === 12 ? "cloud" : i === 0 ? "moon" : "part" }));
+  assert.equal(daySymbol(cleanDay({ date: "2026-12-05", tmax: 6, tmin: 3, pr: 0, hours: met }), STOCKHOLM, "Europe/Stockholm"), "part");
+});
+
+test("daySymbol: polar summer and DST days use the right hours", () => {
+  const kiruna = cleanPlace({ name: "Kiruna", lat: 67.85, lon: 20.23, timezone: "Europe/Stockholm" });
+  // midnight sun: every hour is daylight, so 10 cloudy of 24 is half clear
+  const june = hoursOf("sun", Object.fromEntries([0, 1, 2, 3, 4, 5, 20, 21, 22, 23].map((h) => [h, "cloud"])));
+  assert.equal(daySymbol(dayWith("2026-06-21", june), kiruna, "Europe/Stockholm"), "part");
+  // spring forward (02 does not exist): a cloudy night before sunrise (about 06) stays out
+  const spring = hoursOf("sun", { 0: "cloud", 1: "cloud", 3: "cloud", 4: "cloud", 5: "cloud" });
+  spring[2] = null;
+  assert.equal(daySymbol(dayWith("2026-03-29", spring), STOCKHOLM, "Europe/Stockholm"), "sun");
+  const autumn = hoursOf("sun", { 0: "cloud", 1: "cloud", 2: "cloud", 3: "cloud", 4: "cloud", 5: "cloud", 6: "cloud" });
+  assert.equal(daySymbol(dayWith("2026-10-25", autumn), STOCKHOLM, "Europe/Stockholm"), "sun");
+});
+
+test("daySymbol: recomputed when a day's hours or amount change, and works on station-overlaid days", async () => {
+  const { overlayStation } = await import("../js/stations.js");
+  const d = dayWith("2026-12-03", hoursOf("sun", { 0: "cloud", 1: "cloud" }));
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "sun");
+  d.hours = hoursOf({ t: 7, p: 0, w: 4, g: null, dir: null, cond: "cloud" }, {});
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "cloud");
+  d.pr = 9; // mutated in place
+  assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "rain");
+  const model = { ...dayWith("2026-12-03", hoursOf("sun", { 0: "cloud", 1: "cloud" })), cond: "cloud" };
+  const o = overlayStation(model, model.n, { tmax: 9, pr: 0, hourT: Array(24).fill(6), src: {} });
+  assert.equal(daySymbol(o, STOCKHOLM, "Europe/Stockholm"), "sun");
 });
