@@ -205,7 +205,7 @@ export class StationLayer {
     to = Math.min(to, today - 1);
     if (to < from) return false;
     if (!(await this.list()) || this.place !== place) return false;
-    if (!this.near().length) return false; // outside Sweden or no station nearby: the model it is
+    if (!this.near().length) { this.status = "ok"; return false; } // outside Sweden or no station nearby: the model it is
     this._failed = false;
     let changed = false;
     const tried = new Set();
