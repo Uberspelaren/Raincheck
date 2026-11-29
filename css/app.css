@@ -70,7 +70,7 @@ a{color:var(--accent)}
   scrollbar-width:none;touch-action:pan-y;transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s}
 .rows::-webkit-scrollbar{display:none}
 .rows-in{position:relative;width:100%}
-.row{position:absolute;left:0;right:0;height:var(--row-h,40px);display:grid;grid-template-columns:58px 28px minmax(0,1fr) 54px 46px;align-items:center;gap:6px;
+.row{position:absolute;left:0;right:0;height:var(--row-h,40px);display:grid;grid-template-columns:58px 28px minmax(0,1fr) 46px 44px;align-items:center;gap:6px;
   padding:0 14px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;scroll-snap-align:start;scroll-snap-stop:normal}
 .row:active{background:var(--chip)}
 .row.past{background:color-mix(in oklch,var(--past) 6%,var(--surface))}
@@ -86,14 +86,17 @@ a{color:var(--accent)}
 .row.today .dd b{color:var(--accent)}
 .dd small{font-family:var(--f-mono);font-size:11px;color:var(--muted);white-space:nowrap}
 .row svg{width:28px;height:28px}
-.tt{min-width:0;overflow:hidden;display:flex;align-items:baseline;gap:6px;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
-.tt b{font-size:18px;font-weight:500;min-width:3ch;text-align:right}
-.tt span{font-size:13px;color:var(--muted);min-width:3ch;text-align:right}
-.tt i{flex:1;height:4px;border-radius:2px;align-self:center;max-width:70px;min-width:18px;opacity:.85;background:var(--line)}
+/* max and min each keep room for the widest value ("−30°", four characters) and never shrink, so a two-digit
+   frost never runs into the bar or gets cut, and the bars line up from row to row. Only the bar gives way.
+   At 360 px (most Android phones) that leaves the bar about 14 px, at 390 px about 44 px. */
+.tt{min-width:0;overflow:hidden;display:flex;align-items:baseline;gap:5px;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.tt b{font-size:18px;font-weight:500;flex:0 0 4ch;text-align:right;white-space:nowrap}
+.tt span{font-size:13px;color:var(--muted);flex:0 0 4ch;text-align:left;white-space:nowrap}
+.tt i{flex:1 1 auto;height:4px;border-radius:2px;align-self:center;max-width:70px;min-width:10px;opacity:.85;background:var(--line)}
 .pr,.wd{font-family:var(--f-mono);font-size:12px;text-align:right;color:var(--muted);white-space:nowrap}
 .pr.wet{color:var(--rain);font-weight:500}
 .pr.snowy{color:var(--snow);font-weight:500}
-.colhead{display:grid;grid-template-columns:58px 28px minmax(0,1fr) 54px 46px;gap:6px;padding:6px 14px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);flex:0 0 auto}
+.colhead{display:grid;grid-template-columns:58px 28px minmax(0,1fr) 46px 44px;gap:6px;padding:6px 14px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);flex:0 0 auto}
 .colhead span:nth-child(4),.colhead span:nth-child(5){text-align:right}
 
 .drag-tip{position:absolute;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%) scale(.9);opacity:0;pointer-events:none;
@@ -208,5 +211,24 @@ body.detail .quick{display:none}
 .q.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .q.now{color:var(--accent);border-color:color-mix(in oklch,var(--accent) 40%,var(--line))}
 .q.on.now{color:var(--surface)}
+
+/* Tablet and desktop: the phone column stays as designed (460 px), but the screen does not stretch it.
+   The page becomes one centered frame at most 900 px tall: header, ten days and the time ribbon as a card
+   right under them. Without the cap an iPad in portrait gets 95 px tall day rows. Phones never match this
+   (in landscape they are under 700 px tall), so the approved phone layout is untouched. */
+@media (min-width:700px) and (min-height:700px){
+  /* one height for both the centering and the dock, so they cannot drift apart when Safari's toolbar changes */
+  :root{--vh:100vh; --frame-h:min(var(--vh) - 32px, 900px); --frame-pad:calc((var(--vh) - var(--frame-h)) / 2)}
+  body{display:flex;flex-direction:column;justify-content:center;height:var(--vh)}
+  .app{height:var(--frame-h);width:100%}
+  .dock{left:50%;right:auto;bottom:max(var(--frame-pad), calc(env(safe-area-inset-bottom,0px) + 8px));width:460px;transform:translateX(-50%);
+    border:1px solid var(--line);border-radius:var(--r);padding:8px 12px 10px;box-shadow:0 8px 30px rgb(0 0 0 / .06)}
+  /* the day opens inside the same frame, so a long day scrolls away under the ribbon card, not past it;
+     place and records cover the ribbon and use the whole height, starting where the frame starts */
+  .sheet{top:var(--frame-pad);bottom:var(--frame-pad)}
+  .sheet:not(.open){transform:translateY(calc(100% + var(--frame-pad)))} /* slides in from the screen's edge */
+  .place-sheet,.rec-sheet{top:0;bottom:0;padding-top:calc(10px + max(var(--frame-pad), env(safe-area-inset-top,0px)))}
+}
+@supports (height:100dvh){@media (min-width:700px) and (min-height:700px){:root{--vh:100dvh}}}
 
 @media (prefers-reduced-motion: reduce){.rows,.drag-tip,.sheet{transition:none}}

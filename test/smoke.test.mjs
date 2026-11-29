@@ -202,6 +202,7 @@ test("records: a small button in the header opens the top lists; a tap travels t
     assert.ok(b.y >= top.y + top.height, "not in the header: the header stays as approved");
     assert.equal(await page.$eval("#recSheet", (s) => getComputedStyle(s).visibility), "hidden", "nothing of it on the main screen");
 
+    await page.waitForFunction(() => window.__raincheck); // set at the end of boot, which can finish after the rows show
     await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; }); // the app paces chunks 20 s apart
     await page.click("#recBtn");
     await page.waitForFunction(() => document.querySelectorAll("#recs .rrow").length === 30, null, { timeout: 8000 });
@@ -275,6 +276,7 @@ test("records: archive down -> a Swedish notice and a retry, never an empty shee
   const { ctx, page, errors } = await newPage({ mode: { "archive-api.open-meteo.com": "500" } });
   await page.goto(srv.url);
   await waitRows(page);
+  await page.waitForFunction(() => window.__raincheck); // set at the end of boot, which can finish after the rows show
   await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
   await page.click("#recBtn");
   await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 30000 });

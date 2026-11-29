@@ -27,6 +27,7 @@ Static site, no build step, no runtime dependencies. Deployed to GitHub Pages fr
 python3 -m http.server 8000         # or: npx serve .   then open http://localhost:8000/
 npm test                            # unit tests + Playwright smoke test (node --test "test/*.test.mjs")
 npm run test:unit                   # without the browser
+npm run test:visual                 # every screen size with extreme data; screenshots in test-results/visual/
 node scripts/snapshot.mjs           # build data/snapshots/*.json locally (needs network)
 ```
 
