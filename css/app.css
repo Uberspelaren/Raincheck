@@ -186,7 +186,7 @@ body.detail .quick{display:none}
 .rrow:active{background:var(--chip)}
 .rk{color:var(--muted);font-size:11px}
 .rv{font-weight:500;font-size:14px;white-space:nowrap;text-align:right}
-.rv.warm{color:var(--warm)} .rv.cold{color:var(--cold)} .rv.rain{color:var(--rain)} .rv.snow,.rv.xmas{color:var(--snow)}
+.rv.warm{color:var(--warm)} .rv.cold{color:var(--cold)} .rv.rain{color:var(--rain)} .rv.snow,.rv.depth,.rv.xmas{color:var(--snow)}
 .rd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rr{font-size:11px;color:var(--muted);white-space:nowrap;text-align:right}
 

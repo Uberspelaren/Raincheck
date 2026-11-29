@@ -205,14 +205,17 @@ test("records: a small button in the header opens the top lists; a tap travels t
     await page.waitForFunction(() => window.__raincheck); // set at the end of boot, which can finish after the rows show
     await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; }); // the app paces chunks 20 s apart
     await page.click("#recBtn");
-    await page.waitForFunction(() => document.querySelectorAll("#recs .rrow").length === 30, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll("#recs .rrow").length === 35, null, { timeout: 8000 });
     await page.waitForTimeout(400); // slide-in
     assert.match(await page.textContent("#recSub"), /1940–2026/);
     const first = await page.$$eval("#recs .rcat", (cs) => cs.map((c) => [c.querySelector("h2").firstChild.textContent, c.querySelector(".rrow .rd")?.textContent]));
-    assert.deepEqual(first.map((x) => x[0]), ["Varmaste dagen", "Kallaste dagen", "Regnigaste dagen", "Snöigaste dagen", "Vitaste julafton", "Blåsigaste dagen"]);
+    assert.deepEqual(first.map((x) => x[0]), ["Varmaste dagen", "Kallaste dagen", "Regnigaste dagen", "Snöigaste dagen", "Djupaste snön", "Vitaste julafton", "Blåsigaste dagen"]);
     assert.equal(first[0][1], "fre 8 aug 1975");
-    assert.equal(first[4][1], "mån 24 dec 2012");
-    const rowH = await page.$eval("#recs .rrow", (r) => r.getBoundingClientRect().height);
+    assert.equal(first[5][1], "mån 24 dec 2012");
+    // the lists redraw when the station snow depth comes in: wait for it, and measure in one step
+    await page.waitForFunction(() => window.__raincheck.data.records?.measured, null, { timeout: 8000 });
+    assert.match(await page.textContent("#recSub"), /Snödjup uppmätt vid SMHI:s stationer/);
+    const rowH = await page.evaluate(() => document.querySelector("#recs .rrow").getBoundingClientRect().height);
     const hourH = 21;
     assert.ok(rowH > hourH && rowH <= 36, `compact rows, a bit taller than the hourly table's: ${rowH}`);
     assert.equal(await page.evaluate(() => document.getElementById("recSheet").scrollWidth <= innerWidth), true, "no sideways scroll");
@@ -266,7 +269,7 @@ test("records: they load in the background after start, so the sheet is full whe
   await page.waitForFunction(() => window.__raincheck.data.records?.complete === true, null, { timeout: 45000 });
   await page.click("#recBtn");
   await page.waitForTimeout(300);
-  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
+  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 35);
   assert.equal(await page.isVisible("#recProg"), false);
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -281,13 +284,13 @@ test("records: archive down -> a Swedish notice and a retry, never an empty shee
   await page.click("#recBtn");
   await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recRetry"), true);
-  assert.equal(await page.$$eval("#recs .rcat", (c) => c.length), 6, "the categories are still there");
+  assert.equal(await page.$$eval("#recs .rcat", (c) => c.length), 7, "the categories are still there");
   assert.match(await page.textContent("#recs"), /Inga värden ännu/);
   await routeData(ctx); // back up
   await page.click("#recRetry");
   await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recStatus"), false, "the notice goes once the lists are complete");
-  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
+  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 35);
   assert.match(await page.textContent("#recSub"), /1940–2026/);
   assert.deepEqual(errors, []);
   await ctx.close();

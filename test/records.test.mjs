@@ -6,11 +6,12 @@ import { createNet } from "../js/net.js";
 import { MemoryCache } from "../js/cache.js";
 import { WeatherData, RECORDS_RETRY_MS } from "../js/data.js";
 import { dayNum, isoOf, STOCKHOLM } from "../js/model.js";
-import { CATS, chunksUntil, chunkStale, cleanRecords, pickTop, recordsView, summarizeChunk, OPEN_CHUNK_TTL_MS } from "../js/records.js";
+import { CATS, chunksUntil, chunkStale, cleanRecords, pickTop, recordsView, summarizeChunk, withMeasured, OPEN_CHUNK_TTL_MS } from "../js/records.js";
 import { mockFetch, fixture, FIXTURE_NOW } from "./helpers/fixtures.mjs";
 
 const TODAY = dayNum("2026-11-28");
 const cat = (id) => CATS.find((c) => c.id === id);
+const EMPTY = Object.fromEntries(CATS.map((c) => [c.id, []]));
 const isRecords = (u) => u.includes("archive-api.open-meteo.com") && u.includes("snow_depth_max");
 const MODES = ["500", "429", "timeout", "invalid", "network"];
 
@@ -68,10 +69,11 @@ test("cleanRecords: stored data is re-validated", () => {
   assert.equal(cleanRecords(null), null);
   assert.equal(cleanRecords({ v: 2, chunks: {} }), null);
   const c = cleanRecords({ v: 1, chunks: {
-    1990: { lists: { warm: [{ n: 8000, v: 31 }, { n: "x", v: 2 }, { n: 8000.5, v: 1 }], cold: "nope" }, last: 9000, at: 5, complete: true },
+    1990: { lists: { ...EMPTY, warm: [{ n: 8000, v: 31 }, { n: "x", v: 2 }, { n: 8000.5, v: 1 }], cold: "nope" }, last: 9000, at: 5, complete: true },
+    1995: { lists: { warm: [{ n: 9900, v: 30 }], cold: [] }, last: 10000, at: 5, complete: true }, // stored before "depth" existed
     "../x": { lists: {} },
   } });
-  assert.deepEqual(Object.keys(c.chunks), ["1990"]);
+  assert.deepEqual(Object.keys(c.chunks), ["1990"], "a block without a list for every category is fetched again");
   assert.deepEqual(c.chunks[1990].lists.warm, [{ n: 8000, v: 31 }]);
   assert.deepEqual(c.chunks[1990].lists.cold, []);
 });
@@ -88,7 +90,10 @@ test("chunkStale: complete chunks are never fetched again; the open one weekly",
   assert.equal(chunkStale({ complete: false, at: 1000, last: open.to - 7 }, open, 1000 + OPEN_CHUNK_TTL_MS + 1), true);
 });
 
-async function make({ fail = () => null, cache = new MemoryCache(), now = FIXTURE_NOW, calls = [], pace = 0 } = {}) {
+// The station list is withheld by default, so these tests time the Open-Meteo chunks alone; the snow-depth
+// tests below hand it out.
+const NO_STATIONS = (u) => (u.includes("smhi-stations") ? "500" : null);
+async function make({ fail = NO_STATIONS, cache = new MemoryCache(), now = FIXTURE_NOW, calls = [], pace = 0 } = {}) {
   const net = createNet({ fetchImpl: mockFetch(fail, calls), timeoutMs: 30, retryDelayMs: 1 });
   let t = now;
   const t0 = Date.now();
@@ -334,4 +339,57 @@ test("a 30-year normals request is logged and makes the records wait for it", as
   assert.equal(calls.filter(isRecords).length, 0, "6 units × 30 ms = 180 ms before the first chunk");
   await data.setPlace({ ...STOCKHOLM, id: "x", name: "x" });
   await p;
+});
+
+test("withMeasured: a measured day counts with the station's value, every other day keeps the model's", () => {
+  const jul = dayNum("2012-12-24"), jul10 = dayNum("2010-12-24"), jul81 = dayNum("1981-12-24");
+  const model = [{ n: jul, v: 36 }, { n: jul10, v: 20 }, { n: jul81, v: 25 }];
+  const measured = new Map([[jul, 40], [jul10, 0], [dayNum("2001-12-24"), 18], [dayNum("2001-12-23"), 30], [dayNum("1999-12-24"), 1e6]]);
+  const out = withMeasured(model, cat("xmas"), measured);
+  assert.deepEqual(pickTop(out, cat("xmas")).map((e) => [isoOf(e.n), e.v]), [["2012-12-24", 40], ["1981-12-24", 25], ["2001-12-24", 18]],
+    "0 cm measured beats the model's 20 (bare ground); only julaftons; an impossible value is dropped");
+  assert.equal(withMeasured(model, cat("xmas"), null), model);
+  assert.equal(withMeasured(model, cat("xmas"), new Map()), model);
+});
+
+test("pickTop: deepest snow is one entry per winter", () => {
+  const e = [{ n: dayNum("2010-12-28"), v: 38 }, { n: dayNum("2011-02-10"), v: 45 }, { n: dayNum("2012-12-26"), v: 42 }, { n: dayNum("2013-03-20"), v: 30 }];
+  assert.deepEqual(pickTop(e, cat("depth")).map((x) => isoOf(x.n)), ["2011-02-10", "2012-12-26"]);
+});
+
+async function untilMeasured(data) {
+  for (let i = 0; i < 400 && !data.records?.measured; i++) await new Promise((r) => setTimeout(r, 10));
+  return data.records;
+}
+
+test("snow depth in the records is the day view's: measured at the SMHI station where there is one (Henrik: 29 in the list, 40 cm on the day)", async () => {
+  const { data, calls } = await make({ fail: () => null });
+  await data.ensureRecords();
+  const v = await untilMeasured(data);
+  assert.equal(v.measured, true);
+  const jul = dayNum("2012-12-24");
+  assert.deepEqual(v.lists.xmas[0], { n: jul, v: 40 }, "Observatoriekullen measured 40 cm (ERA5: 36)");
+  assert.ok(v.lists.depth.length > 0, "deepest snow is listed");
+  assert.ok(!v.lists.depth.some((e, i) => v.lists.depth.some((o, j) => j !== i && Math.abs(o.n - e.n) < 120)), "one per winter");
+  // the day view shows the same value for that day (the ERA5 day, as the archive month would give it, said 36)
+  for (let n = jul - 1; n <= jul + 1; n++) data.days.set(n, { date: isoOf(n), n, tmax: 0, tmin: -3, mean: -1, pr: 1, snowf: 0, depth: 36, wind: 3, gust: 5, dir: 90, cond: "cloud", src: "om-archive", fetchedAt: 0, hours: null });
+  await data.ensureHistory(jul - 1, jul + 1);
+  assert.equal(data.day(jul).depth, 40);
+  assert.ok(data.day(jul).stn.depth, "and says it was measured");
+  // a 1981 value flagged suspect (Y) is not used, there or here: that julafton keeps the model's value
+  const jul81 = dayNum("1981-12-24");
+  const e81 = v.lists.xmas.find((e) => e.n === jul81);
+  if (e81) assert.notEqual(e81.v, 29);
+  // a second visit fetches no station series again
+  const n0 = calls.filter((u) => u.includes("smhi.se")).length;
+  await data.ensureRecords();
+  assert.equal(calls.filter((u) => u.includes("smhi.se")).length, n0);
+});
+
+test("snow depth in the records: without SMHI the lists stay ERA5's", async () => {
+  const { data } = await make({ fail: (u) => (u.includes("smhi.se") ? "500" : null) });
+  const v = await data.ensureRecords();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!data.records.measured);
+  assert.deepEqual(v.lists.xmas[0], { n: dayNum("2012-12-24"), v: 36 });
 });
