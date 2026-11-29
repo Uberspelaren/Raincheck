@@ -5,12 +5,32 @@
 //  19 air temperature, daily min           20 air temperature, daily max
 //   5 precipitation, daily sum (06–06 UTC) 8 snow depth, daily at 06 UTC (metres)
 //   4 wind speed, 10-min mean, hourly     21 wind gust, hourly max     3 wind direction, 10-min mean
+//   7 precipitation, hourly sum (the hour ending at the time given, like Open-Meteo's hourly precipitation)
 import { FetchError } from "../net.js";
 import { cleanText, dayNum, haversineKm, localParts, num, LIMITS } from "../model.js";
 
 export const SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0";
-export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, depth: 8, wind: 4, gust: 21, dir: 3 };
-export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, P.t];
+export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, prh: 7, depth: 8, wind: 4, gust: 21, dir: 3 };
+/**
+ * Parameters measured every hour, one row each. Their series hold 24 values per local day, and on past days
+ * they replace the model's value in the hour row named by `field`. To add one, add its id to P and a row
+ * here; a new column in the day view's table also needs its cell there (js/ui/sheet.js).
+ *  - sv: its Swedish name in the day view's source line ("Timvärden uppmätta: …").
+ *  - limits: values outside are clamped (see model.LIMITS).
+ *  - archive: also read the corrected archive for days older than about 100 days. Off where it is several MB
+ *    per station (temperature, wind); those days keep the model's hours.
+ *  - minHours: hours a day needs before it is used; "all" when the hours are summed into the day's total.
+ *  - sum: the hour repeated when DST ends adds up (an amount) instead of keeping the first reading.
+ *  - calmZero: 0 means "no value" (SMHI's wind direction in calm air; north is 360).
+ */
+export const HOURLY = new Map([
+  [P.t, { field: "t", sv: "temperatur", limits: LIMITS.t, archive: false, minHours: 12 }],
+  [P.prh, { field: "p", sv: "nederbörd", limits: LIMITS.p, archive: true, minHours: "all", sum: true }],
+  [P.wind, { field: "w", sv: "vind", limits: LIMITS.w, archive: false, minHours: 12 }],
+  [P.gust, { field: "g", sv: "byar", limits: LIMITS.w, archive: false, minHours: 12 }],
+  [P.dir, { field: "dir", sv: "vindriktning", limits: LIMITS.dir, archive: false, minHours: 12, calmZero: true }],
+]);
+export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, ...HOURLY.keys()];
 export const NOW_PARAMS = [P.t, P.wind, P.gust, P.dir];
 export const MAX_KM = 30;
 export const NOW_MAX_AGE_MS = 2 * 3600e3;
@@ -19,12 +39,12 @@ const ID_RE = /^\d{1,7}$/;
 /** Clamp a value of parameter p; snow depth comes in metres and is returned in cm. */
 export function smhiValue(p, raw) {
   const v = typeof raw === "string" ? Number(raw.trim()) : raw;
+  const hourly = HOURLY.get(p);
+  if (hourly) return hourly.calmZero && v === 0 ? null : num(v, ...hourly.limits);
   switch (p) {
-    case P.t: case P.mean: case P.tmin: case P.tmax: return num(v, ...LIMITS.t);
+    case P.mean: case P.tmin: case P.tmax: return num(v, ...LIMITS.t);
     case P.pr: return num(v, ...LIMITS.p);
     case P.depth: { const m = num(v, 0, 20); return m === null ? null : Math.round(m * 1000) / 10; }
-    case P.wind: case P.gust: return num(v, ...LIMITS.w);
-    case P.dir: return num(v, ...LIMITS.dir);
     default: return null;
   }
 }
@@ -113,19 +133,39 @@ export function observedNow(lists, place, nowMs, maxKm = MAX_KM) {
 }
 
 /* ---------- history per station ---------- */
-/** Daily params -> Map(iso -> value). Hourly temperature -> Map(iso -> Array(24)) in the place's time zone. */
+/** Daily params -> Map(iso -> value). Hourly params -> Map(iso -> Array(24)) in the place's time zone. */
 function collect(p, tz) {
   const m = new Map();
+  // Intl formatting per row is slow on hourly archives (tens of thousands of rows): the offset is worked out
+  // once per UTC date and reused when it is the same at both ends of that date (no DST change in it).
+  const offsets = new Map(); // UTC day number -> offset ms, or null when it changes during the day
+  const local = (ms) => {
+    const d = Math.floor(ms / 864e5);
+    let off = offsets.get(d);
+    if (off === undefined) {
+      const at = (t) => { const lp = localParts(t, tz); return lp.n * 864e5 + lp.hour * 36e5 + lp.minute * 6e4 - Math.floor(t / 6e4) * 6e4; };
+      const a = at(d * 864e5), b = at(d * 864e5 + 23 * 36e5);
+      off = a === b ? a : null;
+      if (offsets.size > 50000) offsets.clear();
+      offsets.set(d, off);
+    }
+    if (off === null) return localParts(ms, tz);
+    const w = new Date(ms + off);
+    const iso = w.toISOString().slice(0, 10);
+    return { iso, n: dayNum(iso), hour: w.getUTCHours(), minute: w.getUTCMinutes() };
+  };
   return {
     m,
     daily(iso, raw) { const v = smhiValue(p, raw); if (v !== null && Number.isFinite(dayNum(iso))) m.set(iso, v); },
     instant(ms, raw) {
       const v = smhiValue(p, raw);
       if (v === null || !Number.isFinite(ms)) return;
-      const lp = localParts(ms, tz);
-      if (p === P.t) {
+      const lp = local(ms);
+      if (HOURLY.has(p)) {
         let a = m.get(lp.iso); if (!a) { a = new Array(24).fill(null); m.set(lp.iso, a); }
+        // the hour repeated when DST ends: a reading keeps the first, an amount adds both
         if (a[lp.hour] === null) a[lp.hour] = v;
+        else if (HOURLY.get(p).sum) a[lp.hour] = Math.round((a[lp.hour] + v) * 10) / 10;
       } else m.set(lp.iso, v);
     },
   };

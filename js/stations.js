@@ -4,7 +4,7 @@
 //    nearest has no value that day); its series is fetched lazily (latest-months JSON for the last
 //    ~140 days, the corrected-archive CSV for older days) and kept in IndexedDB. A failed series is not
 //    asked for again for 10 minutes. Anything missing falls back to the model (Open-Meteo / ERA5).
-import { hasData, haversineKm, isoOf } from "./model.js";
+import { DAY_MS, hasData, haversineKm, isoOf, localHourToUtc, localParts } from "./model.js";
 import * as smhi from "./providers/smhi.js";
 
 export const LIST_TTL_MS = 24 * 3600e3;
@@ -111,18 +111,31 @@ export class StationLayer {
   /** Where day n is looked up: latest-months for recent days, the archive for older ones (both in the overlap). */
   periods(p, n, today) {
     const out = [];
-    if (n < today - ARCHIVE_AFTER_DAYS && p !== smhi.P.t) out.push("archive"); // hourly archive is several MB: model hours instead
+    // hourly parameters read the archive only where the table says so (see smhi.HOURLY)
+    if (n < today - ARCHIVE_AFTER_DAYS && (smhi.HOURLY.get(p)?.archive ?? true)) out.push("archive");
     if (n >= today - MONTHS_SPAN_DAYS) out.push("months");
     return out;
   }
-  candidates(p, n) { return this.smhi.stationsFor(this.near(), this.place, p, n).slice(0, MAX_CANDIDATES); }
+  // hourly precipitation: only the nearest station (its archive can be large, and many stations have gaps)
+  candidates(p, n) { return this.smhi.stationsFor(this.near(), this.place, p, n).slice(0, p === smhi.P.prh ? 1 : MAX_CANDIDATES); }
   value(p, id, n, today) {
     const iso = isoOf(n);
     for (const period of this.periods(p, n, today)) {
       const v = this.series.get(this.key(p, id, period))?.values.get(iso);
-      if (v !== undefined && v !== null && (p !== smhi.P.t || (Array.isArray(v) && v.filter((x) => x !== null).length >= 12))) return v;
+      if (v !== undefined && v !== null && (!smhi.HOURLY.has(p) || hourlyOk(p, v, this.hoursIn(n)))) return v;
     }
     return null;
+  }
+  /** Clock hours in local day n: 24, 23 on the spring DST day (25 in autumn, which the 24 slots hold as 24). */
+  hoursIn(n) {
+    const k = `${this.tz}|${n}`;
+    let h = this._hoursIn?.get(k);
+    if (h === undefined) {
+      if (!this._hoursIn || this._hoursIn.size > 5000) this._hoursIn = new Map();
+      h = Math.min(24, Math.round((localHourToUtc(n + 1, 0, this.tz) - localHourToUtc(n, 0, this.tz)) / 36e5));
+      this._hoursIn.set(k, h);
+    }
+    return h;
   }
   failedRecently(k) { const t = this.failedAt.get(k); return t !== undefined && this.now() - t < FAIL_RETRY_MS; }
 
@@ -197,8 +210,9 @@ export class StationLayer {
             const k = this.key(p, st.id, period);
             if (tried.has(k)) continue;
             const prev = jobs.get(k);
-            const iso = isoOf(n);
-            jobs.set(k, [p, st.id, period, prev && prev[3] > iso ? prev[3] : iso]);
+            // the archive is refreshed for a missing day only when latest-months does not cover that day
+            const iso = period === "archive" && n >= today - MONTHS_SPAN_DAYS ? null : isoOf(n);
+            jobs.set(k, [p, st.id, period, prev && (iso === null || (prev[3] && prev[3] > iso)) ? prev[3] : iso]);
           }
         }
       }
@@ -228,34 +242,79 @@ export class StationLayer {
         const v = this.value(p, st.id, n, today);
         if (v === null) continue;
         const s = { name: st.name, km: Math.round(st.km * 10) / 10 };
-        if (p === smhi.P.t) { out.hourT = v; out.src.hours = s; } else { out[FIELD[p]] = v; out.src[FIELD[p]] = s; }
+        const hourly = smhi.HOURLY.get(p);
+        if (hourly) { (out.hourly ||= {})[hourly.field] = v; (out.src.hourly ||= {})[hourly.field] = s; }
+        else { out[FIELD[p]] = v; out.src[FIELD[p]] = s; }
         any = true;
         break;
       }
     }
+    // a nearby daily sum beats hourly values from a station much farther away
+    if (out.hourly?.p && out.src.pr && out.src.hourly.p.km > out.src.pr.km + PRH_EXTRA_KM) { delete out.hourly.p; delete out.src.hourly.p; }
+    if (out.pr !== undefined && !out.hourly?.p) out.prFrom = localParts(n * DAY_MS + 6 * 36e5, this.tz).hour; // 06 UTC in local time
     const res = any ? out : null;
     this.memo.set(n, res);
     return res;
   }
 }
 
+/** Enough hours of a day, as smhi.HOURLY says: a number, or "all" = every hour the day has (23 on the spring
+ *  DST day), for amounts summed into the day's total where a gap would keep a model hour. */
+const hourlyOk = (p, v, hours = 24) => {
+  const need = smhi.HOURLY.get(p).minHours;
+  return Array.isArray(v) && v.filter((x) => x !== null).length >= (need === "all" ? hours : need);
+};
+/** Hourly precipitation from a station much farther away than the one with the daily sum is not used. */
+export const PRH_EXTRA_KM = 10;
+
 const lastKey = (values) => { let m = null; for (const k of values instanceof Map ? values.keys() : Object.keys(values)) if (!m || k > m) m = k; return m; };
 
-/** A model day with measured station values laid over it (pure). */
+/** A model day with measured station values laid over it (pure).
+ *  `s.hourly` holds the station's hours by hour field ({ t, p, w, g, dir }, see smhi.HOURLY): each measured
+ *  value replaces the model's in that hour and is listed in the hour's `m` ({ t: true, … }). The sky is
+ *  not measured, so the symbol stays the model's, except that measured rain or dryness corrects it.
+ *  Hourly precipitation (a whole day) also gives the day's total, 00–24 local like the model, so the
+ *  total and the hours agree; without it the daily 06–06 UTC sum stays (`prKind: "daily"`). Wind and
+ *  gusts measured in every hour give the day's max the same way. */
 export function overlayStation(day, n, s) {
   if (!s) return day;
   const base = day || { date: isoOf(n), n, tmax: null, tmin: null, mean: null, pr: null, snowf: null, depth: null, wind: null, gust: null, dir: null, cond: null, src: "smhi", fetchedAt: 0, hours: null }; // no model day behind it
-  const o = { ...base, stn: s.src };
+  const src = { ...s.src };
+  const o = { ...base, stn: src };
   for (const f of ["tmax", "tmin", "pr", "depth", "mean"]) if (s[f] !== undefined && s[f] !== null) o[f] = s[f];
   if (o.tmax !== null && o.tmin !== null && o.tmin > o.tmax) { o.tmax = base.tmax; o.tmin = base.tmin; } // stations disagree: keep the model pair
-  if (s.hourT) {
+  const hourly = Object.entries(s.hourly || {}).filter(([, v]) => Array.isArray(v));
+  if (hourly.length) {
+    const empty = { t: null, p: null, w: null, g: null, dir: null, cond: null };
     o.hours = Array.from({ length: 24 }, (_, h) => {
-      const m = base.hours ? base.hours[h] : null;
-      const t = s.hourT[h];
-      if (t === null || t === undefined) return m;
-      return { ...(m || { p: null, w: null, g: null, dir: null, cond: null }), t, measured: true };
+      let x = base.hours ? base.hours[h] : null;
+      for (const [field, values] of hourly) {
+        const v = values[h];
+        if (v === null || v === undefined) continue;
+        x = { ...(x || empty), [field]: v, m: { ...(x?.m), [field]: true } };
+      }
+      if (x && x.m?.p) x = { ...x, cond: measuredCond(x.cond ?? null, x.p, x.t ?? o.tmax) };
+      // a gust below the wind beside it comes from another station or the model: leave it out
+      if (x && (x.m?.w || x.m?.g) && x.w !== null && x.g !== null && x.g < x.w) x = { ...x, g: null };
+      return x;
     });
   }
+  const whole = (v) => v && v.filter((x) => x !== null && x !== undefined).length >= 23;
+  const max = (v) => Math.max(...v.filter((x) => x !== null && x !== undefined));
+  if (whole(s.hourly?.w)) o.wind = max(s.hourly.w);
+  if (whole(s.hourly?.g)) o.gust = max(s.hourly.g);
+  if (s.hourly?.p) {
+    o.pr = Math.round(s.hourly.p.reduce((a, v) => a + (v ?? 0), 0) * 10) / 10;
+    src.pr = s.src.hourly.p;
+    o.prKind = "hourly";
+  } else if (src.pr) { o.prKind = "daily"; o.prFrom = s.prFrom ?? null; } // the 06–06 UTC sum; prFrom: its local start hour
   if (!hasData(o)) return day;
   return o;
+}
+/** An hour's symbol made to agree with the rain the station measured: rain or snow from 0.2 mm, never wet when dry. */
+export function measuredCond(cond, p, t) {
+  const wet = cond === "rain" || cond === "snow";
+  if (p >= 0.2) return wet ? cond : t !== null && t <= 0 ? "snow" : "rain";
+  if (p === 0 && wet) return "cloud";
+  return cond;
 }

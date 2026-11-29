@@ -1,24 +1,49 @@
 // Day view: summary line, dense 24-hour table (like yr.no), and the insight cards.
-import { COND, compass, dateStr, daySymbol, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, rel } from "../model.js";
+import { COND, DAY_MS, compass, dateStr, daySymbol, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, localParts, rel } from "../model.js";
 import { $, h, icon, replace } from "./dom.js";
+import { HOURLY } from "../providers/smhi.js";
 
 const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "MET Norway", snapshot: "sparad ögonblicksbild" };
 
+/** Hour fields measured by stations, with their Swedish names, from the one table (smhi.HOURLY). */
+const MEAS_SV = [...HOURLY.values()].map((c) => [c.field, c.sv]);
 const FIELD_SV = { tmax: "max", tmin: "min", mean: "medel", pr: "nederbörd", depth: "snödjup" };
 const km = (x) => `${fmt(x, x < 10 ? 1 : 0)} km`;
+const hh = (x) => String(x).padStart(2, "0");
+/** SMHI's daily precipitation runs 06–06 UTC from day n: "08–08" in a Swedish summer, "07–07" in winter.
+ *  `from` is the local start hour when the station layer already worked it out. */
+export function dailyPrHours(n, tz, offset = 0, from = null) {
+  const hr = Number.isInteger(from) ? from : localParts(n * DAY_MS + 6 * 36e5, tz, offset).hour;
+  return `${hh(hr)}–${hh(hr)}`;
+}
 
 /** "Uppmätt vid A, 1,6 km" or "Uppmätt vid A, 1,6 km (max, min) och B, 18 km (nederbörd)". */
-export function stationLine(stn) {
+export function stationLine(stn, prLabel = FIELD_SV.pr) {
   const by = new Map();
   for (const [f, s] of Object.entries(stn || {})) {
-    if (f === "hours") continue;
+    if (f === "hourly" || !s || typeof s !== "object" || !s.name) continue;
     const k = s.name;
     if (!by.has(k)) by.set(k, { s, fields: [] });
-    by.get(k).fields.push(FIELD_SV[f] || f);
+    by.get(k).fields.push(f === "pr" ? prLabel : FIELD_SV[f] || f);
   }
   if (!by.size) return "";
   const parts = [...by.values()].map(({ s, fields }) => `${s.name}, ${km(s.km)}${by.size > 1 ? ` (${fields.join(", ")})` : ""}`);
   return "Uppmätt vid " + parts.join(" och ");
+}
+
+/** "Timvärden uppmätta: temperatur och nederbörd vid A, vind vid B. Övrigt modell (ERA5)." */
+export function hourlyLine(hourly, model) {
+  const by = new Map();
+  for (const [f, sv] of MEAS_SV) {
+    const s = hourly?.[f];
+    if (!s) continue;
+    if (!by.has(s.name)) by.set(s.name, []);
+    by.get(s.name).push(sv);
+  }
+  const rest = model ? `övrigt modell (${model})` : "övrigt saknas";
+  if (!by.size) return model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
+  const parts = [...by].map(([name, fs]) => `${fs.length > 1 ? fs.slice(0, -1).join(", ") + " och " + fs.at(-1) : fs[0]} vid ${name}`);
+  return `Timvärden uppmätta: ${parts.join(", ")}; ${rest}.`;
 }
 
 export function renderDetail({ n, today, getDay, normals, currentHour, start, end, obs = null, place = null, tz = null, offset = 0 }) {
@@ -34,7 +59,9 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     badge,
     h("span", null, ok ? COND[daySymbol(d, place, tz, offset)] || "–" : "Data saknas"),
     h("span", null, h("b", { class: "mono" }, ok ? deg(d.tmax) : "–"), " / ", ok ? deg(d.tmin) : "–"),
-    h("span", null, h("b", { class: "mono" }, ok && d.pr !== null ? fmt(d.pr, 1) : "–"), " mm"),
+    h("span", null, h("b", { class: "mono" }, ok && d.pr !== null ? fmt(d.pr, 1) : "–"), " mm",
+      // the station's daily sum does not cover this calendar day, so say which hours it does
+      ok && d.pr !== null && d.prKind === "daily" ? h("span", { class: "prh", title: "Uppmätt dygnssumma, kl " + dailyPrHours(n, tz, offset, d.prFrom) }, " kl " + dailyPrHours(n, tz, offset, d.prFrom)) : null),
     isNow
       ? (nowObs
         ? h("span", { class: "obs", id: "obsLine" }, h("b", { class: "mono" }, deg(nowObs.t)), ` uppmätt nu vid ${nowObs.station.name}, ${km(nowObs.station.km)}`)
@@ -43,12 +70,27 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
 
   const now = isNow ? currentHour : -1;
   const rows = [];
+  const hourRows = [];
   for (let hr = 0; hr < 24; hr++) {
     let x = d && d.hours ? d.hours[hr] : null;
     // the current hour shows what the station measures right now
     if (hr === now && nowObs) {
-      x = { ...(x || { p: null, cond: null }), t: nowObs.t, w: nowObs.w ?? x?.w ?? null, g: nowObs.g ?? (nowObs.w !== null ? null : x?.g ?? null), dir: nowObs.dir ?? x?.dir ?? null, measured: true };
+      x = { ...(x || { p: null, cond: null }), t: nowObs.t, w: nowObs.w ?? x?.w ?? null, g: nowObs.g ?? (nowObs.w !== null ? null : x?.g ?? null), dir: nowObs.dir ?? x?.dir ?? null,
+        m: { ...(x?.m), t: true, w: nowObs.w !== null, g: nowObs.g !== null, dir: nowObs.dir !== null } };
     }
+    hourRows.push(x);
+  }
+  // Measured cells are underlined only in a column that mixes measured and model hours; when the whole
+  // column is measured, the badge and the source line under the table already say so.
+  const COLS = { t: ["t"], p: ["p"], wind: ["w", "g"] };
+  const mixed = {};
+  for (const [col, fs] of Object.entries(COLS)) {
+    const has = hourRows.filter((x) => x && fs.some((f) => x[f] !== null && x[f] !== undefined));
+    const meas = has.filter((x) => fs.some((f) => x.m?.[f])).length;
+    mixed[col] = meas > 0 && meas < has.length;
+  }
+  for (let hr = 0; hr < 24; hr++) {
+    const x = hourRows[hr];
     const t = x ? x.t : null;
     const p = x ? x.p : null;
     const tempCls = t === null ? "na" : Math.round(t) > 0 ? "tp" : "tm";
@@ -62,12 +104,16 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
         wind.push(ar);
       }
     } else wind.push("–");
-    rows.push(h("tr", { class: [hr === now ? "cur" : "", x && x.measured ? "meas" : ""].filter(Boolean).join(" ") || null, title: x && x.measured ? "Uppmätt" : null },
+    // measured cells are underlined; the rest of the row is the model's
+    const m = (x && x.m) || {};
+    const mc = (cls, on) => [cls, on ? "m" : ""].filter(Boolean).join(" ") || null;
+    const anyM = Object.values(m).some(Boolean);
+    rows.push(h("tr", { class: hr === now ? "cur" : null, title: anyM ? `Uppmätt: ${MEAS_SV.filter(([f]) => m[f]).map(([, sv]) => sv).join(", ")}` : null },
       h("td", null, String(hr).padStart(2, "0")),
       h("td", null, icon(x ? dayNightCond(x.cond, isDaylight(place, n, hr, tz, offset)) : null)),
-      h("td", { class: tempCls }, deg(t)),
-      h("td", { class: "p" }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
-      h("td", null, wind)));
+      h("td", { class: mc(tempCls, mixed.t && m.t) }, deg(t)),
+      h("td", { class: mc("p", mixed.p && m.p) }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
+      h("td", { class: mc(null, mixed.wind && (m.w || m.g)) }, wind)));
   }
   replace($("htb"), rows);
 
@@ -77,10 +123,9 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
   if (!ok) note = "Ingen data för dagen ännu.";
   else if (measured) {
     const model = d.src === "smhi" ? null : SRC[d.src] || "Open-Meteo"; // "smhi": no model day behind the station values
-    const hrs = d.stn.hours
-      ? `Timvärden: temperatur uppmätt vid ${d.stn.hours.name}, ${model ? `övrigt modell (${model})` : "övrigt saknas"}.`
-      : model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
-    note = `${stationLine(d.stn)}. ${hrs}`;
+    const hrs = hourlyLine(d.stn.hourly, model);
+    const prLabel = d.prKind === "daily" ? `nederbörd kl ${dailyPrHours(n, tz, offset, d.prFrom)} till nästa dag` : "nederbörd";
+    note = `${stationLine(d.stn, prLabel)}. ${hrs}`;
   } else if (isPast) note = `Ingen station i närheten med data för dagen. Källa: modell, ${SRC[d.src] || "okänd"}.`;
   else note = `Källa: ${SRC[d.src] || "okänd"}${d.src === "met" ? " (byar saknas)" : ""}${nowObs ? `. Nu: SMHI ${nowObs.station.name}` : ""}`;
   $("srcNote").textContent = note;

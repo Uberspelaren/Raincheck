@@ -533,6 +533,22 @@ test("SMHI: past days are measured at the nearest station; today says 'uppmätt 
   assert.ok(t.lastBottom <= t.dockTop, `23:00 row at ${t.lastBottom} is under the dock at ${t.dockTop}`);
   await page.screenshot({ path: path.join(OUT, "day-today-obs.png") });
 
+  // 22 Nov: hour by hour from the stations (temperature, precipitation, wind), underlined, and said so
+  for (let i = 0; i < 6; i++) await page.click("#prevDay");
+  await page.waitForFunction(() => /Timvärden uppmätta: .*vind/.test(document.getElementById("srcNote")?.textContent || ""));
+  await page.waitForTimeout(300);
+  const m = await page.evaluate(() => ({
+    head: document.getElementById("dh").textContent,
+    t: [...document.querySelectorAll("#htb tr")].filter((tr) => /Uppmätt: temperatur/.test(tr.title)).length,
+    w: [...document.querySelectorAll("#htb tr")].filter((tr) => /vind/.test(tr.title)).length,
+    underlined: document.querySelectorAll("#htb td.m").length,
+    note: document.getElementById("srcNote").textContent,
+  }));
+  assert.match(m.head, /22 nov/);
+  assert.ok(m.t >= 20 && m.w >= 20, JSON.stringify(m));
+  assert.equal(m.underlined, 0, "whole columns measured: the source line says so, no underline needed");
+  await page.screenshot({ path: path.join(OUT, "day-measured-hours.png") });
+
   // julafton 2025: measured at the station, row is purple ("meas"), day view says so
   await page.click("#back");
   await page.keyboard.press("Shift+ArrowLeft");
