@@ -73,7 +73,12 @@ test("cleanRecords: stored data is re-validated", () => {
     1995: { lists: { warm: [{ n: 9900, v: 30 }], cold: [] }, last: 10000, at: 5, complete: true }, // stored before "depth" existed
     "../x": { lists: {} },
   } });
-  assert.deepEqual(Object.keys(c.chunks), ["1990"], "a block without a list for every category is fetched again");
+  assert.deepEqual(Object.keys(c.chunks), ["1990", "1995"]);
+  assert.equal(c.chunks[1990].refetch, false);
+  assert.equal(c.chunks[1995].refetch, true, "a block without a list for every category is fetched whole again");
+  assert.equal(c.chunks[1995].complete, false);
+  assert.deepEqual(c.chunks[1995].lists.warm, [{ n: 9900, v: 30 }], "its lists still show meanwhile");
+  assert.equal(cleanRecords({ v: 1, chunks: { 1995: { ...c.chunks[1995] } } }).chunks[1995].refetch, true, "the flag survives being stored");
   assert.deepEqual(c.chunks[1990].lists.warm, [{ n: 8000, v: 31 }]);
   assert.deepEqual(c.chunks[1990].lists.cold, []);
 });
@@ -378,8 +383,7 @@ test("snow depth in the records is the day view's: measured at the SMHI station 
   assert.ok(data.day(jul).stn.depth, "and says it was measured");
   // a 1981 value flagged suspect (Y) is not used, there or here: that julafton keeps the model's value
   const jul81 = dayNum("1981-12-24");
-  const e81 = v.lists.xmas.find((e) => e.n === jul81);
-  if (e81) assert.notEqual(e81.v, 29);
+  assert.deepEqual(v.lists.xmas.find((e) => e.n === jul81), { n: jul81, v: 26 }, "ERA5's 26, not the suspect 29");
   // a second visit fetches no station series again
   const n0 = calls.filter((u) => u.includes("smhi.se")).length;
   await data.ensureRecords();
@@ -392,4 +396,36 @@ test("snow depth in the records: without SMHI the lists stay ERA5's", async () =
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(!data.records.measured);
   assert.deepEqual(v.lists.xmas[0], { n: dayNum("2012-12-24"), v: 36 });
+});
+
+test("records after an update that added a list: the stored lists show at once, each block is fetched whole once more", async () => {
+  const cache = new MemoryCache();
+  const first = await make({ cache });
+  await first.data.ensureRecords();
+  const old = await cache.getMeta(STOCKHOLM.id, "records");
+  for (const c of Object.values(old.chunks)) delete c.lists.depth; // as stored before "Djupaste snön"
+  await cache.setMeta(STOCKHOLM.id, "records", old);
+  const { data, calls } = await make({ cache, now: FIXTURE_NOW + 2 * 864e5 }); // a new day's archive budget
+  const views = [];
+  data.onChange = (w) => { if (w === "records") views.push(data.records); };
+  const v = await data.ensureRecords();
+  assert.ok(views[0].lists.warm.length === 5, "the old lists show before any fetch");
+  const rc = calls.filter(isRecords);
+  assert.equal(rc.length, 18);
+  assert.match(rc.at(-1), /start_date=1940-01-01&end_date=1944-12-31/, "whole blocks, not top-ups");
+  assert.equal(v.lists.depth.length, 5);
+  calls.length = 0;
+  await data.ensureRecords();
+  assert.equal(calls.filter(isRecords).length, 0, "once");
+});
+
+test("snow depth in the records: a run without the station list is not kept, and the next one catches up", async () => {
+  let down = true;
+  const { data } = await make({ fail: (u) => (down && u.includes("smhi-stations") ? "500" : null) });
+  assert.equal(await data.recordsMeasured(), null);
+  down = false;
+  data.stations._listFailAt = 0; // the station layer's own 10-minute wait has passed
+  const a = data.recordsMeasured(), b = data.recordsMeasured();
+  assert.equal(a, b, "one run at a time");
+  assert.equal((await a).depth.get(dayNum("2012-12-24")), 40);
 });

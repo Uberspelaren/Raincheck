@@ -166,7 +166,7 @@ export class StationLayer {
     const old = mem || (stored ? { at: stored.at, values: new Map(Object.entries(stored.values)), last: stored.last ?? lastKey(stored.values) } : null);
     if (stored && old) this.series.set(k, old);
     if (old && !this.stale(period, old, needIso)) return old.values;
-    if (this._failed || this.failedRecently(k)) return old?.values || null;
+    if (this._failed || this.failedRecently(k)) { this._incomplete = true; return old?.values || null; }
     try {
       let values;
       try {
@@ -200,6 +200,8 @@ export class StationLayer {
   }
   async _ensure(from, to, today, params) {
     const place = this.place;
+    this.status = null; // set to "ok" only when every series it needed is in (the records keep only such a result)
+    this._incomplete = false;
     to = Math.min(to, today - 1);
     if (to < from) return false;
     if (!(await this.list()) || this.place !== place) return false;
@@ -244,7 +246,7 @@ export class StationLayer {
       }
     }
     if (changed) this.memo = new Map();
-    this.status = this._failed ? "failed" : "ok";
+    this.status = this._failed ? "failed" : this._incomplete ? "partial" : "ok";
     return changed;
   }
 

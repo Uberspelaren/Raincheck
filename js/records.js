@@ -110,8 +110,9 @@ export function cleanRecords(obj) {
   const chunks = {};
   for (const [key, c] of Object.entries(obj.chunks).slice(0, 40)) {
     if (!/^\d{4}$/.test(key) || !c || typeof c !== "object") continue;
-    // stored before a category existed: fetched again, so the new list covers every year
-    if (!CATS.every((cat) => c.lists && cat.id in c.lists)) continue;
+    // stored before a category existed: its lists are shown and the block is fetched whole once more, so the
+    // new list covers every year
+    const refetch = c.refetch === true || !CATS.every((cat) => c.lists && typeof c.lists === "object" && cat.id in c.lists);
     const lists = {};
     for (const cat of CATS) {
       const l = Array.isArray(c.lists?.[cat.id]) ? c.lists[cat.id].slice(0, KEEP + EDGE_KEEP) : [];
@@ -123,7 +124,8 @@ export function cleanRecords(obj) {
       lists,
       last: strict(c.last, START_N, 200000),
       at: num(c.at, 0, 1e14) ?? 0,
-      complete: c.complete === true,
+      complete: c.complete === true && !refetch,
+      refetch,
       days: num(c.days, 0, 4000) ?? 0,
     };
   }
@@ -132,7 +134,7 @@ export function cleanRecords(obj) {
 
 /** Does this chunk need a fetch? Complete chunks never again; the open one after OPEN_CHUNK_TTL_MS. */
 export function chunkStale(stored, chunk, now) {
-  if (!stored) return true;
+  if (!stored || stored.refetch) return true;
   if (stored.complete) return false;
   // its years ended: one top-up right away (stored before the end), then at most daily until its last days are in
   if (chunk.complete) return stored.at < (chunk.to + 1) * 864e5 || now - stored.at > 864e5;
