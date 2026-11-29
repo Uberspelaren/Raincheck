@@ -22,7 +22,8 @@ const SIZES = [
   { name: "phone-390", width: 390, height: 844 }, // iPhone 12–15
   { name: "phone-430", width: 430, height: 932 }, // iPhone Pro Max
   { name: "phone-390x720", width: 390, height: 720 }, // the reference size in REVIEW.md
-  { name: "ipad-portrait", width: 820, height: 1180 },
+  { name: "ipad-mini", width: 744, height: 1133 },
+  { name: "ipad-portrait", width: 820, height: 1180 }, // iPad Air / 10th gen
   { name: "ipad-landscape", width: 1180, height: 820 },
   { name: "desktop", width: 1440, height: 900 },
 ];
@@ -159,7 +160,9 @@ function installChecker() {
             out.push(`${name}: ${a.what} cut by ${e === c ? "its row" : label(e)} (${a.rc.left.toFixed(1)}–${a.rc.right.toFixed(1)} vs ${er.left.toFixed(1)}–${er.right.toFixed(1)})`);
             break;
           }
-          if (e !== c && s.overflowY !== "visible" && (a.rc.top < er.top - 0.5 || a.rc.bottom > er.bottom + 0.5)) {
+          // a text box spans the font's whole ascent and descent, which is taller than the glyphs: allow 15 % of it
+          const tolY = a.text ? Math.max(0.5, 0.15 * a.rc.height) : 0.5;
+          if (e !== c && s.overflowY !== "visible" && (a.rc.top < er.top - tolY || a.rc.bottom > er.bottom + tolY)) {
             out.push(`${name}: ${a.what} cut at the top or bottom by ${label(e)}`);
             break;
           }
