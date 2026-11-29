@@ -239,6 +239,38 @@ test("records: a small button in the header opens the top lists; a tap travels t
   }
 });
 
+test("records: older years keep loading after the sheet closes, and the sheet says what is left", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.click("#recBtn"); // real pacing: 15 s between five-year requests
+  await page.waitForFunction(() => /Hämtar 1940–2024/.test(document.getElementById("recStatusText").textContent), null, { timeout: 8000 });
+  assert.equal(await page.isVisible("#recProg"), true, "a progress bar while years are missing");
+  assert.match(await page.textContent("#recSub"), /Än så länge 2025–2026 av 1940–2026/);
+  await page.click("#recBack");
+  await page.waitForFunction(() => window.__raincheck.data.records?.fromYear === 2020, null, { timeout: 25000 });
+  await page.click("#recBtn");
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent("#recStatusText"), /Hämtar 1940–2019/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("records: they load in the background after start, so the sheet is full when it is opened", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
+  // under load the run may already sleep one 20 s pace before the 0 above applies
+  await page.waitForFunction(() => window.__raincheck.data.records?.complete === true, null, { timeout: 45000 });
+  await page.click("#recBtn");
+  await page.waitForTimeout(300);
+  assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
+  assert.equal(await page.isVisible("#recProg"), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("records: archive down -> a Swedish notice and a retry, never an empty sheet", { skip }, async () => {
   const { ctx, page, errors } = await newPage({ mode: { "archive-api.open-meteo.com": "500" } });
   await page.goto(srv.url);
@@ -246,13 +278,13 @@ test("records: archive down -> a Swedish notice and a retry, never an empty shee
   await page.waitForFunction(() => window.__raincheck); // set at the end of boot, which can finish after the rows show
   await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
   await page.click("#recBtn");
-  await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => /kunde inte hämtas/.test(document.getElementById("recStatusText").textContent), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recRetry"), true);
   assert.equal(await page.$$eval("#recs .rcat", (c) => c.length), 6, "the categories are still there");
   assert.match(await page.textContent("#recs"), /Inga värden ännu/);
   await routeData(ctx); // back up
   await page.click("#recRetry");
-  await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 8000 });
+  await page.waitForFunction(() => document.getElementById("recStatus").classList.contains("empty"), null, { timeout: 30000 });
   assert.equal(await page.isVisible("#recStatus"), false, "the notice goes once the lists are complete");
   assert.equal(await page.$$eval("#recs .rrow", (r) => r.length), 30);
   assert.match(await page.textContent("#recSub"), /1940–2026/);

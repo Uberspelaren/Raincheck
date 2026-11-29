@@ -11,10 +11,13 @@ import { createRecordsPanel } from "./ui/records.js";
 import { createRibbon } from "./ui/ribbon.js";
 import { applyTheme, createPlacePanel, geolocateOnce, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
 
+const RECORDS_PREFETCH_DELAY_MS = 4000;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 async function boot() {
   applyTheme();
+  // ask the browser to keep IndexedDB (history, records) instead of evicting it under storage pressure; best effort
+  try { navigator.storage?.persist?.().catch(() => {}); } catch { /* not supported */ }
   const net = createNet();
   const cache = await openCache();
   const data = new WeatherData({ cache, net, log: (where, e) => console.warn(`[raincheck] ${where}:`, e?.message || e) });
@@ -241,6 +244,16 @@ async function boot() {
     ribbon.layout(); list.layout(); renderAll();
     await data.refreshForecast();
     needData();
+    prefetchRecords();
+  }
+  /** Start the records in the background once the ten days are up, so the list is ready when the trophy is
+   *  tapped. Low priority: a few seconds after the forecast, paced, and not on a data-saving connection. */
+  let prefetchTimer = 0;
+  function prefetchRecords() {
+    clearTimeout(prefetchTimer);
+    if (navigator.connection?.saveData) return;
+    const p = place;
+    prefetchTimer = setTimeout(() => { if (place === p) data.ensureRecords(); }, RECORDS_PREFETCH_DELAY_MS);
   }
   const panel = createPlacePanel({ getCurrent: () => place, onPick: switchPlace, search: (q) => geocode(net, q) });
   $("placeBtn").addEventListener("click", () => panel.open());
@@ -249,7 +262,6 @@ async function boot() {
   const records = createRecordsPanel({
     getPlace: () => place, getView: () => data.records, today: () => today,
     onOpen: () => data.ensureRecords(),
-    onClose: () => data.stopRecords(),
     onRetry: () => data.ensureRecords({ force: true }),
     onPick(n) {
       if (detail !== null) closeDetail();
@@ -288,6 +300,7 @@ async function boot() {
   /* ---------- data ---------- */
   await data.refreshForecast();
   needData();
+  prefetchRecords();
   if (firstRun) geolocateOnce((p) => switchPlace(p));
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); } });

@@ -27,7 +27,7 @@ export function renderCategory(cat, list, { today, busy }) {
     items.length ? h("ol", { class: "rlist" }, items) : h("p", { class: "note left" }, empty));
 }
 
-export function createRecordsPanel({ getPlace, getView, today, onOpen, onClose, onRetry, onPick }) {
+export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, onPick }) {
   const sheet = $("recSheet");
   let lastFocus = null;
   function render() {
@@ -35,13 +35,19 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onClose, 
     const v = getView(), place = getPlace();
     $("rh").textContent = `Rekord · ${place.name}`;
     $("recSub").textContent = v && v.fromYear
-      ? `Dygnsvärden ${v.fromYear}–${v.toYear}${v.complete ? "" : " hittills"}, ERA5-modellen via Open-Meteo.`
+      ? (!v.olderMissing
+        ? `Dygnsvärden ${v.fromYear}–${v.toYear}, ERA5-modellen via Open-Meteo.`
+        : `Än så länge ${v.fromYear}–${v.toYear} av 1940–${v.toYear}. ERA5-modellen via Open-Meteo.`)
       : "Dygnsvärden sedan 1940, ERA5-modellen via Open-Meteo.";
     const st = $("recStatus"), text = v?.text || "";
     st.classList.toggle("empty", !text);
     st.classList.toggle("pending", !!v?.busy);
     $("recStatusText").textContent = text;
     $("recRetry").hidden = !(v && v.retry);
+    // how much of 1940–now is in: visible until the lists are complete
+    const prog = $("recProg");
+    prog.hidden = !v || !v.olderMissing;
+    if (!prog.hidden) prog.firstElementChild.style.width = `${Math.round((100 * v.chunksDone) / v.chunksAll)}%`;
     const t = today();
     replace($("recs"), CATS.map((c) => renderCategory(c, v?.lists?.[c.id], { today: t, busy: !v || v.busy })));
   }
@@ -55,7 +61,6 @@ export function createRecordsPanel({ getPlace, getView, today, onOpen, onClose, 
     $("recBack").focus({ preventScroll: true });
   }
   function close({ restoreFocus = true } = {}) {
-    if (isOpen()) onClose();
     sheet.classList.remove("open");
     sheet.setAttribute("aria-hidden", "true");
     if (restoreFocus) lastFocus?.focus?.({ preventScroll: true });
