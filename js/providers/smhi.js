@@ -13,18 +13,22 @@ export const SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0";
 export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, prh: 7, depth: 8, wind: 4, gust: 21, dir: 3 };
 /**
  * Parameters measured every hour, one row each. Their series hold 24 values per local day, and on past days
- * they replace the model's value in the hour row named by `field`. To add one, add a row here.
+ * they replace the model's value in the hour row named by `field`. To add one, add its id to P and a row
+ * here; a new column in the day view's table also needs its cell there (js/ui/sheet.js).
+ *  - sv: its Swedish name in the day view's source line ("Timvärden uppmätta: …").
+ *  - limits: values outside are clamped (see model.LIMITS).
  *  - archive: also read the corrected archive for days older than about 100 days. Off where it is several MB
  *    per station (temperature, wind); those days keep the model's hours.
  *  - minHours: hours a day needs before it is used; "all" when the hours are summed into the day's total.
  *  - sum: the hour repeated when DST ends adds up (an amount) instead of keeping the first reading.
+ *  - calmZero: 0 means "no value" (SMHI's wind direction in calm air; north is 360).
  */
 export const HOURLY = new Map([
-  [P.t, { field: "t", archive: false, minHours: 12 }],
-  [P.prh, { field: "p", archive: true, minHours: "all", sum: true }],
-  [P.wind, { field: "w", archive: false, minHours: 12 }],
-  [P.gust, { field: "g", archive: false, minHours: 12 }],
-  [P.dir, { field: "dir", archive: false, minHours: 12 }],
+  [P.t, { field: "t", sv: "temperatur", limits: LIMITS.t, archive: false, minHours: 12 }],
+  [P.prh, { field: "p", sv: "nederbörd", limits: LIMITS.p, archive: true, minHours: "all", sum: true }],
+  [P.wind, { field: "w", sv: "vind", limits: LIMITS.w, archive: false, minHours: 12 }],
+  [P.gust, { field: "g", sv: "byar", limits: LIMITS.w, archive: false, minHours: 12 }],
+  [P.dir, { field: "dir", sv: "vindriktning", limits: LIMITS.dir, archive: false, minHours: 12, calmZero: true }],
 ]);
 export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, ...HOURLY.keys()];
 export const NOW_PARAMS = [P.t, P.wind, P.gust, P.dir];
@@ -35,12 +39,12 @@ const ID_RE = /^\d{1,7}$/;
 /** Clamp a value of parameter p; snow depth comes in metres and is returned in cm. */
 export function smhiValue(p, raw) {
   const v = typeof raw === "string" ? Number(raw.trim()) : raw;
+  const hourly = HOURLY.get(p);
+  if (hourly) return hourly.calmZero && v === 0 ? null : num(v, ...hourly.limits);
   switch (p) {
-    case P.t: case P.mean: case P.tmin: case P.tmax: return num(v, ...LIMITS.t);
-    case P.pr: case P.prh: return num(v, ...LIMITS.p);
+    case P.mean: case P.tmin: case P.tmax: return num(v, ...LIMITS.t);
+    case P.pr: return num(v, ...LIMITS.p);
     case P.depth: { const m = num(v, 0, 20); return m === null ? null : Math.round(m * 1000) / 10; }
-    case P.wind: case P.gust: return num(v, ...LIMITS.w);
-    case P.dir: return num(v, ...LIMITS.dir);
     default: return null;
   }
 }

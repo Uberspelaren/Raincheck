@@ -539,12 +539,14 @@ test("SMHI: past days are measured at the nearest station; today says 'uppmätt 
   await page.waitForTimeout(300);
   const m = await page.evaluate(() => ({
     head: document.getElementById("dh").textContent,
-    t: document.querySelectorAll("#htb td.m:nth-child(3)").length,
-    w: document.querySelectorAll("#htb td.m:nth-child(5)").length,
+    t: [...document.querySelectorAll("#htb tr")].filter((tr) => /Uppmätt: temperatur/.test(tr.title)).length,
+    w: [...document.querySelectorAll("#htb tr")].filter((tr) => /vind/.test(tr.title)).length,
+    underlined: document.querySelectorAll("#htb td.m").length,
     note: document.getElementById("srcNote").textContent,
   }));
   assert.match(m.head, /22 nov/);
   assert.ok(m.t >= 20 && m.w >= 20, JSON.stringify(m));
+  assert.equal(m.underlined, 0, "whole columns measured: the source line says so, no underline needed");
   await page.screenshot({ path: path.join(OUT, "day-measured-hours.png") });
 
   // julafton 2025: measured at the station, row is purple ("meas"), day view says so

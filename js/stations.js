@@ -258,8 +258,8 @@ export class StationLayer {
   }
 }
 
-/** Enough hours of a day: temperature needs half of them; precipitation every hour the day has (23 on the
- *  spring DST day), since its hours are summed into the day's total and a gap would keep a model hour. */
+/** Enough hours of a day, as smhi.HOURLY says: a number, or "all" = every hour the day has (23 on the spring
+ *  DST day), for amounts summed into the day's total where a gap would keep a model hour. */
 const hourlyOk = (p, v, hours = 24) => {
   const need = smhi.HOURLY.get(p).minHours;
   return Array.isArray(v) && v.filter((x) => x !== null).length >= (need === "all" ? hours : need);
@@ -294,6 +294,8 @@ export function overlayStation(day, n, s) {
         x = { ...(x || empty), [field]: v, m: { ...(x?.m), [field]: true } };
       }
       if (x && x.m?.p) x = { ...x, cond: measuredCond(x.cond ?? null, x.p, x.t ?? o.tmax) };
+      // a gust below the wind beside it comes from another station or the model: leave it out
+      if (x && (x.m?.w || x.m?.g) && x.w !== null && x.g !== null && x.g < x.w) x = { ...x, g: null };
       return x;
     });
   }

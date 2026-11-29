@@ -512,3 +512,22 @@ test("past days: wind from the nearest station that measures it, with the day vi
   await data.ensureHistory(y - 2, y - 2);
   assert.equal(data.day(y - 2).prKind, "daily");
 });
+
+test("calm air has no direction; a gust below the measured wind is left out", () => {
+  assert.equal(smhi.smhiValue(smhi.P.dir, "0"), null, "SMHI: 0 = calm");
+  assert.equal(smhi.smhiValue(smhi.P.dir, "360"), 360, "360 = north");
+  assert.equal(smhi.smhiValue(smhi.P.wind, "250"), 120, "clamped by the table's limits");
+  const n = dayNum("2026-11-20");
+  const model = { date: "2026-11-20", n, tmax: 3, tmin: 0, mean: 1, pr: 0, snowf: 0, depth: 0, wind: 4, gust: 5, dir: 200, cond: "cloud", src: "om", fetchedAt: 0,
+    hours: Array.from({ length: 24 }, () => ({ t: 1, p: 0, w: 4, g: 5, dir: 200, cond: "cloud" })) };
+  const o = overlayStation(model, n, { hourly: { w: Array(24).fill(7) }, src: { hourly: { w: { name: "B", km: 7 } } } });
+  assert.equal(o.hours[3].w, 7); assert.equal(o.hours[3].g, null, "model gust 5 under measured wind 7");
+  const ok = overlayStation(model, n, { hourly: { w: Array(24).fill(3) }, src: { hourly: { w: { name: "B", km: 7 } } } });
+  assert.equal(ok.hours[3].g, 5);
+});
+
+test("the source line's names come from the same table", async () => {
+  const { hourlyLine } = await import("../js/ui/sheet.js");
+  assert.equal(hourlyLine({ dir: { name: "B", km: 3 } }, null), "Timvärden uppmätta: vindriktning vid B; övrigt saknas.");
+  for (const c of smhi.HOURLY.values()) assert.ok(c.sv && Array.isArray(c.limits), c.field);
+});

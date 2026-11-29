@@ -1,11 +1,12 @@
 // Day view: summary line, dense 24-hour table (like yr.no), and the insight cards.
 import { COND, DAY_MS, compass, dateStr, daySymbol, dayNightCond, deg, fmt, hasData, insights, isDaylight, landmarkAt, localParts, rel } from "../model.js";
 import { $, h, icon, replace } from "./dom.js";
+import { HOURLY } from "../providers/smhi.js";
 
 const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "MET Norway", snapshot: "sparad ögonblicksbild" };
 
-/** Hour fields in the order the table shows them, with their Swedish names. */
-const MEAS_SV = [["t", "temperatur"], ["p", "nederbörd"], ["w", "vind"], ["g", "byar"], ["dir", "vindriktning"]];
+/** Hour fields measured by stations, with their Swedish names, from the one table (smhi.HOURLY). */
+const MEAS_SV = [...HOURLY.values()].map((c) => [c.field, c.sv]);
 const FIELD_SV = { tmax: "max", tmin: "min", mean: "medel", pr: "nederbörd", depth: "snödjup" };
 const km = (x) => `${fmt(x, x < 10 ? 1 : 0)} km`;
 const hh = (x) => String(x).padStart(2, "0");
@@ -69,6 +70,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
 
   const now = isNow ? currentHour : -1;
   const rows = [];
+  const hourRows = [];
   for (let hr = 0; hr < 24; hr++) {
     let x = d && d.hours ? d.hours[hr] : null;
     // the current hour shows what the station measures right now
@@ -76,6 +78,19 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
       x = { ...(x || { p: null, cond: null }), t: nowObs.t, w: nowObs.w ?? x?.w ?? null, g: nowObs.g ?? (nowObs.w !== null ? null : x?.g ?? null), dir: nowObs.dir ?? x?.dir ?? null,
         m: { ...(x?.m), t: true, w: nowObs.w !== null, g: nowObs.g !== null, dir: nowObs.dir !== null } };
     }
+    hourRows.push(x);
+  }
+  // Measured cells are underlined only in a column that mixes measured and model hours; when the whole
+  // column is measured, the badge and the source line under the table already say so.
+  const COLS = { t: ["t"], p: ["p"], wind: ["w", "g"] };
+  const mixed = {};
+  for (const [col, fs] of Object.entries(COLS)) {
+    const has = hourRows.filter((x) => x && fs.some((f) => x[f] !== null && x[f] !== undefined));
+    const meas = has.filter((x) => fs.some((f) => x.m?.[f])).length;
+    mixed[col] = meas > 0 && meas < has.length;
+  }
+  for (let hr = 0; hr < 24; hr++) {
+    const x = hourRows[hr];
     const t = x ? x.t : null;
     const p = x ? x.p : null;
     const tempCls = t === null ? "na" : Math.round(t) > 0 ? "tp" : "tm";
@@ -96,9 +111,9 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     rows.push(h("tr", { class: hr === now ? "cur" : null, title: anyM ? `Uppmätt: ${MEAS_SV.filter(([f]) => m[f]).map(([, sv]) => sv).join(", ")}` : null },
       h("td", null, String(hr).padStart(2, "0")),
       h("td", null, icon(x ? dayNightCond(x.cond, isDaylight(place, n, hr, tz, offset)) : null)),
-      h("td", { class: mc(tempCls, m.t) }, deg(t)),
-      h("td", { class: mc("p", m.p) }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
-      h("td", { class: mc(null, m.w || m.g) }, wind)));
+      h("td", { class: mc(tempCls, mixed.t && m.t) }, deg(t)),
+      h("td", { class: mc("p", mixed.p && m.p) }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
+      h("td", { class: mc(null, mixed.wind && (m.w || m.g)) }, wind)));
   }
   replace($("htb"), rows);
 
