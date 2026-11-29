@@ -11,9 +11,22 @@ import { cleanText, dayNum, haversineKm, localParts, num, LIMITS } from "../mode
 
 export const SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0";
 export const P = { t: 1, mean: 2, tmin: 19, tmax: 20, pr: 5, prh: 7, depth: 8, wind: 4, gust: 21, dir: 3 };
-export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, P.t, P.prh];
-/** Parameters measured every hour: their series hold 24 values per local day. */
-export const HOURLY = new Set([P.t, P.prh]);
+/**
+ * Parameters measured every hour, one row each. Their series hold 24 values per local day, and on past days
+ * they replace the model's value in the hour row named by `field`. To add one, add a row here.
+ *  - archive: also read the corrected archive for days older than about 100 days. Off where it is several MB
+ *    per station (temperature, wind); those days keep the model's hours.
+ *  - minHours: hours a day needs before it is used; "all" when the hours are summed into the day's total.
+ *  - sum: the hour repeated when DST ends adds up (an amount) instead of keeping the first reading.
+ */
+export const HOURLY = new Map([
+  [P.t, { field: "t", archive: false, minHours: 12 }],
+  [P.prh, { field: "p", archive: true, minHours: "all", sum: true }],
+  [P.wind, { field: "w", archive: false, minHours: 12 }],
+  [P.gust, { field: "g", archive: false, minHours: 12 }],
+  [P.dir, { field: "dir", archive: false, minHours: 12 }],
+]);
+export const HISTORY_PARAMS = [P.tmax, P.tmin, P.pr, P.depth, P.mean, ...HOURLY.keys()];
 export const NOW_PARAMS = [P.t, P.wind, P.gust, P.dir];
 export const MAX_KM = 30;
 export const NOW_MAX_AGE_MS = 2 * 3600e3;
@@ -146,9 +159,9 @@ function collect(p, tz) {
       const lp = local(ms);
       if (HOURLY.has(p)) {
         let a = m.get(lp.iso); if (!a) { a = new Array(24).fill(null); m.set(lp.iso, a); }
-        // the hour repeated when DST ends: temperature keeps the first reading, precipitation adds both
+        // the hour repeated when DST ends: a reading keeps the first, an amount adds both
         if (a[lp.hour] === null) a[lp.hour] = v;
-        else if (p === P.prh) a[lp.hour] = Math.round((a[lp.hour] + v) * 10) / 10;
+        else if (HOURLY.get(p).sum) a[lp.hour] = Math.round((a[lp.hour] + v) * 10) / 10;
       } else m.set(lp.iso, v);
     },
   };

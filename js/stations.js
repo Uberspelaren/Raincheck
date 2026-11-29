@@ -111,10 +111,8 @@ export class StationLayer {
   /** Where day n is looked up: latest-months for recent days, the archive for older ones (both in the overlap). */
   periods(p, n, today) {
     const out = [];
-    // the hourly temperature archive is several MB: model hours instead. Hourly precipitation is kept only at
-    // automatic stations, mostly for recent years (0.1–0.8 MB gzipped, up to 7.5 MB parsed), and without it
-    // the day total cannot match the hours.
-    if (n < today - ARCHIVE_AFTER_DAYS && p !== smhi.P.t) out.push("archive");
+    // hourly parameters read the archive only where the table says so (see smhi.HOURLY)
+    if (n < today - ARCHIVE_AFTER_DAYS && (smhi.HOURLY.get(p)?.archive ?? true)) out.push("archive");
     if (n >= today - MONTHS_SPAN_DAYS) out.push("months");
     return out;
   }
@@ -244,16 +242,16 @@ export class StationLayer {
         const v = this.value(p, st.id, n, today);
         if (v === null) continue;
         const s = { name: st.name, km: Math.round(st.km * 10) / 10 };
-        if (p === smhi.P.t) { out.hourT = v; out.src.hours = s; }
-        else if (p === smhi.P.prh) { out.hourP = v; out.src.hourP = s; }
+        const hourly = smhi.HOURLY.get(p);
+        if (hourly) { (out.hourly ||= {})[hourly.field] = v; (out.src.hourly ||= {})[hourly.field] = s; }
         else { out[FIELD[p]] = v; out.src[FIELD[p]] = s; }
         any = true;
         break;
       }
     }
     // a nearby daily sum beats hourly values from a station much farther away
-    if (out.hourP && out.src.pr && out.src.hourP.km > out.src.pr.km + PRH_EXTRA_KM) { delete out.hourP; delete out.src.hourP; }
-    if (out.pr !== undefined && !out.hourP) out.prFrom = localParts(n * DAY_MS + 6 * 36e5, this.tz).hour; // 06 UTC in local time
+    if (out.hourly?.p && out.src.pr && out.src.hourly.p.km > out.src.pr.km + PRH_EXTRA_KM) { delete out.hourly.p; delete out.src.hourly.p; }
+    if (out.pr !== undefined && !out.hourly?.p) out.prFrom = localParts(n * DAY_MS + 6 * 36e5, this.tz).hour; // 06 UTC in local time
     const res = any ? out : null;
     this.memo.set(n, res);
     return res;
@@ -262,16 +260,22 @@ export class StationLayer {
 
 /** Enough hours of a day: temperature needs half of them; precipitation every hour the day has (23 on the
  *  spring DST day), since its hours are summed into the day's total and a gap would keep a model hour. */
-const hourlyOk = (p, v, hours = 24) => Array.isArray(v) && v.filter((x) => x !== null).length >= (p === smhi.P.prh ? hours : 12);
+const hourlyOk = (p, v, hours = 24) => {
+  const need = smhi.HOURLY.get(p).minHours;
+  return Array.isArray(v) && v.filter((x) => x !== null).length >= (need === "all" ? hours : need);
+};
 /** Hourly precipitation from a station much farther away than the one with the daily sum is not used. */
 export const PRH_EXTRA_KM = 10;
 
 const lastKey = (values) => { let m = null; for (const k of values instanceof Map ? values.keys() : Object.keys(values)) if (!m || k > m) m = k; return m; };
 
 /** A model day with measured station values laid over it (pure).
- *  Hourly precipitation, when the station has the whole day, replaces the model's hours and gives the day's
- *  total (00–24 local, like the model), so the total and the hours agree. Without it the daily 06–06 UTC sum
- *  stays (`prKind: "daily"`, shown with its hours in the day view). */
+ *  `s.hourly` holds the station's hours by hour field ({ t, p, w, g, dir }, see smhi.HOURLY): each measured
+ *  value replaces the model's in that hour and is listed in the hour's `m` ({ t: true, … }). The sky is
+ *  not measured, so the symbol stays the model's, except that measured rain or dryness corrects it.
+ *  Hourly precipitation (a whole day) also gives the day's total, 00–24 local like the model, so the
+ *  total and the hours agree; without it the daily 06–06 UTC sum stays (`prKind: "daily"`). Wind and
+ *  gusts measured in every hour give the day's max the same way. */
 export function overlayStation(day, n, s) {
   if (!s) return day;
   const base = day || { date: isoOf(n), n, tmax: null, tmin: null, mean: null, pr: null, snowf: null, depth: null, wind: null, gust: null, dir: null, cond: null, src: "smhi", fetchedAt: 0, hours: null }; // no model day behind it
@@ -279,21 +283,27 @@ export function overlayStation(day, n, s) {
   const o = { ...base, stn: src };
   for (const f of ["tmax", "tmin", "pr", "depth", "mean"]) if (s[f] !== undefined && s[f] !== null) o[f] = s[f];
   if (o.tmax !== null && o.tmin !== null && o.tmin > o.tmax) { o.tmax = base.tmax; o.tmin = base.tmin; } // stations disagree: keep the model pair
-  if (s.hourT || s.hourP) {
+  const hourly = Object.entries(s.hourly || {}).filter(([, v]) => Array.isArray(v));
+  if (hourly.length) {
     const empty = { t: null, p: null, w: null, g: null, dir: null, cond: null };
     o.hours = Array.from({ length: 24 }, (_, h) => {
       let x = base.hours ? base.hours[h] : null;
-      const t = s.hourT ? s.hourT[h] : null;
-      if (t !== null && t !== undefined) x = { ...(x || empty), t, measured: true };
-      const p = s.hourP ? s.hourP[h] : null;
-      if (p !== null && p !== undefined) x = { ...(x || empty), p, pMeasured: true, cond: measuredCond(x?.cond ?? null, p, x?.t ?? o.tmax) };
+      for (const [field, values] of hourly) {
+        const v = values[h];
+        if (v === null || v === undefined) continue;
+        x = { ...(x || empty), [field]: v, m: { ...(x?.m), [field]: true } };
+      }
+      if (x && x.m?.p) x = { ...x, cond: measuredCond(x.cond ?? null, x.p, x.t ?? o.tmax) };
       return x;
     });
   }
-  if (s.hourP) {
-    o.pr = Math.round(s.hourP.reduce((a, v) => a + (v ?? 0), 0) * 10) / 10;
-    src.pr = s.src.hourP;
-    delete src.hourP;
+  const whole = (v) => v && v.filter((x) => x !== null && x !== undefined).length >= 23;
+  const max = (v) => Math.max(...v.filter((x) => x !== null && x !== undefined));
+  if (whole(s.hourly?.w)) o.wind = max(s.hourly.w);
+  if (whole(s.hourly?.g)) o.gust = max(s.hourly.g);
+  if (s.hourly?.p) {
+    o.pr = Math.round(s.hourly.p.reduce((a, v) => a + (v ?? 0), 0) * 10) / 10;
+    src.pr = s.src.hourly.p;
     o.prKind = "hourly";
   } else if (src.pr) { o.prKind = "daily"; o.prFrom = s.prFrom ?? null; } // the 06–06 UTC sum; prFrom: its local start hour
   if (!hasData(o)) return day;

@@ -4,6 +4,8 @@ import { $, h, icon, replace } from "./dom.js";
 
 const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "MET Norway", snapshot: "sparad ögonblicksbild" };
 
+/** Hour fields in the order the table shows them, with their Swedish names. */
+const MEAS_SV = [["t", "temperatur"], ["p", "nederbörd"], ["w", "vind"], ["g", "byar"], ["dir", "vindriktning"]];
 const FIELD_SV = { tmax: "max", tmin: "min", mean: "medel", pr: "nederbörd", depth: "snödjup" };
 const km = (x) => `${fmt(x, x < 10 ? 1 : 0)} km`;
 const hh = (x) => String(x).padStart(2, "0");
@@ -18,7 +20,7 @@ export function dailyPrHours(n, tz, offset = 0, from = null) {
 export function stationLine(stn, prLabel = FIELD_SV.pr) {
   const by = new Map();
   for (const [f, s] of Object.entries(stn || {})) {
-    if (f === "hours" || !s || typeof s !== "object") continue;
+    if (f === "hourly" || !s || typeof s !== "object" || !s.name) continue;
     const k = s.name;
     if (!by.has(k)) by.set(k, { s, fields: [] });
     by.get(k).fields.push(f === "pr" ? prLabel : FIELD_SV[f] || f);
@@ -26,6 +28,21 @@ export function stationLine(stn, prLabel = FIELD_SV.pr) {
   if (!by.size) return "";
   const parts = [...by.values()].map(({ s, fields }) => `${s.name}, ${km(s.km)}${by.size > 1 ? ` (${fields.join(", ")})` : ""}`);
   return "Uppmätt vid " + parts.join(" och ");
+}
+
+/** "Timvärden uppmätta: temperatur och nederbörd vid A, vind vid B. Övrigt modell (ERA5)." */
+export function hourlyLine(hourly, model) {
+  const by = new Map();
+  for (const [f, sv] of MEAS_SV) {
+    const s = hourly?.[f];
+    if (!s) continue;
+    if (!by.has(s.name)) by.set(s.name, []);
+    by.get(s.name).push(sv);
+  }
+  const rest = model ? `övrigt modell (${model})` : "övrigt saknas";
+  if (!by.size) return model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
+  const parts = [...by].map(([name, fs]) => `${fs.length > 1 ? fs.slice(0, -1).join(", ") + " och " + fs.at(-1) : fs[0]} vid ${name}`);
+  return `Timvärden uppmätta: ${parts.join(", ")}; ${rest}.`;
 }
 
 export function renderDetail({ n, today, getDay, normals, currentHour, start, end, obs = null, place = null, tz = null, offset = 0 }) {
@@ -56,7 +73,8 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     let x = d && d.hours ? d.hours[hr] : null;
     // the current hour shows what the station measures right now
     if (hr === now && nowObs) {
-      x = { ...(x || { p: null, cond: null }), t: nowObs.t, w: nowObs.w ?? x?.w ?? null, g: nowObs.g ?? (nowObs.w !== null ? null : x?.g ?? null), dir: nowObs.dir ?? x?.dir ?? null, measured: true };
+      x = { ...(x || { p: null, cond: null }), t: nowObs.t, w: nowObs.w ?? x?.w ?? null, g: nowObs.g ?? (nowObs.w !== null ? null : x?.g ?? null), dir: nowObs.dir ?? x?.dir ?? null,
+        m: { ...(x?.m), t: true, w: nowObs.w !== null, g: nowObs.g !== null, dir: nowObs.dir !== null } };
     }
     const t = x ? x.t : null;
     const p = x ? x.p : null;
@@ -71,12 +89,16 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
         wind.push(ar);
       }
     } else wind.push("–");
-    rows.push(h("tr", { class: [hr === now ? "cur" : "", x && x.measured ? "meas" : "", x && x.pMeasured ? "measp" : ""].filter(Boolean).join(" ") || null, title: x && (x.measured || x.pMeasured) ? "Uppmätt" : null },
+    // measured cells are underlined; the rest of the row is the model's
+    const m = (x && x.m) || {};
+    const mc = (cls, on) => [cls, on ? "m" : ""].filter(Boolean).join(" ") || null;
+    const anyM = Object.values(m).some(Boolean);
+    rows.push(h("tr", { class: hr === now ? "cur" : null, title: anyM ? `Uppmätt: ${MEAS_SV.filter(([f]) => m[f]).map(([, sv]) => sv).join(", ")}` : null },
       h("td", null, String(hr).padStart(2, "0")),
       h("td", null, icon(x ? dayNightCond(x.cond, isDaylight(place, n, hr, tz, offset)) : null)),
-      h("td", { class: tempCls }, deg(t)),
-      h("td", { class: "p" }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
-      h("td", null, wind)));
+      h("td", { class: mc(tempCls, m.t) }, deg(t)),
+      h("td", { class: mc("p", m.p) }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),
+      h("td", { class: mc(null, m.w || m.g) }, wind)));
   }
   replace($("htb"), rows);
 
@@ -86,10 +108,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
   if (!ok) note = "Ingen data för dagen ännu.";
   else if (measured) {
     const model = d.src === "smhi" ? null : SRC[d.src] || "Open-Meteo"; // "smhi": no model day behind the station values
-    const hourly = [d.stn.hours ? `temperatur vid ${d.stn.hours.name}` : null, d.prKind === "hourly" ? `nederbörd vid ${d.stn.pr.name}` : null].filter(Boolean);
-    const hrs = hourly.length
-      ? `Timvärden: ${hourly.join(" och ")} uppmätt, ${model ? `övrigt modell (${model})` : "övrigt saknas"}.`
-      : model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
+    const hrs = hourlyLine(d.stn.hourly, model);
     const prLabel = d.prKind === "daily" ? `nederbörd kl ${dailyPrHours(n, tz, offset, d.prFrom)} till nästa dag` : "nederbörd";
     note = `${stationLine(d.stn, prLabel)}. ${hrs}`;
   } else if (isPast) note = `Ingen station i närheten med data för dagen. Källa: modell, ${SRC[d.src] || "okänd"}.`;

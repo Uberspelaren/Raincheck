@@ -348,6 +348,6 @@ test("daySymbol: recomputed when a day's hours or amount change, and works on st
   d.pr = 9; // mutated in place
   assert.equal(daySymbol(d, STOCKHOLM, "Europe/Stockholm"), "rain");
   const model = { ...dayWith("2026-12-03", hoursOf("sun", { 0: "cloud", 1: "cloud" })), cond: "cloud" };
-  const o = overlayStation(model, model.n, { tmax: 9, pr: 0, hourT: Array(24).fill(6), src: {} });
+  const o = overlayStation(model, model.n, { tmax: 9, pr: 0, hourly: { t: Array(24).fill(6) }, src: {} });
   assert.equal(daySymbol(o, STOCKHOLM, "Europe/Stockholm"), "sun");
 });

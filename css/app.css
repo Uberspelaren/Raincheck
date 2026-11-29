@@ -141,7 +141,7 @@ a{color:var(--accent)}
 .ht .ar{display:inline-block;width:12px;margin-left:4px;color:var(--ink);font-family:var(--f-display);text-align:center}
 .ht tr.cur td{background:color-mix(in oklch,var(--accent) 10%,var(--surface))}
 .ht tr.cur td:first-child{color:var(--accent);font-weight:600}
-.ht tr.meas td:nth-child(3),.ht tr.measp td:nth-child(4){text-decoration:underline dotted color-mix(in oklch,var(--past) 60%,transparent);text-underline-offset:3px}
+.ht td.m{text-decoration:underline dotted color-mix(in oklch,var(--past) 60%,transparent);text-underline-offset:3px}
 .dsum .obs{color:var(--past)}
 .dsum .prh{font-size:.85em}
 .insights{display:grid;grid-template-columns:1fr 1fr;gap:10px}
