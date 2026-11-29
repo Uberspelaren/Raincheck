@@ -260,6 +260,7 @@ test("records: they load in the background after start, so the sheet is full whe
   const { ctx, page, errors } = await newPage();
   await page.goto(srv.url);
   await waitRows(page);
+  await page.waitForFunction(() => window.__raincheck); // set just after the rows render
   await page.evaluate(() => { window.__raincheck.data.recordsPaceMs = 0; });
   // under load the run may already sleep one 20 s pace before the 0 above applies
   await page.waitForFunction(() => window.__raincheck.data.records?.complete === true, null, { timeout: 45000 });
