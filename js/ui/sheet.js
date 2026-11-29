@@ -7,10 +7,11 @@ const SRC = { om: "Open-Meteo", "om-archive": "Open-Meteo (ERA5-arkiv)", met: "M
 const FIELD_SV = { tmax: "max", tmin: "min", mean: "medel", pr: "nederbörd", depth: "snödjup" };
 const km = (x) => `${fmt(x, x < 10 ? 1 : 0)} km`;
 const hh = (x) => String(x).padStart(2, "0");
-/** SMHI's daily precipitation runs 06–06 UTC from day n: "08–08" in a Swedish summer, "07–07" in winter. */
-export function dailyPrHours(n, tz, offset = 0) {
-  const lp = localParts(n * DAY_MS + 6 * 36e5, tz, offset);
-  return `${hh(lp.hour)}–${hh(lp.hour)}`;
+/** SMHI's daily precipitation runs 06–06 UTC from day n: "08–08" in a Swedish summer, "07–07" in winter.
+ *  `from` is the local start hour when the station layer already worked it out. */
+export function dailyPrHours(n, tz, offset = 0, from = null) {
+  const hr = Number.isInteger(from) ? from : localParts(n * DAY_MS + 6 * 36e5, tz, offset).hour;
+  return `${hh(hr)}–${hh(hr)}`;
 }
 
 /** "Uppmätt vid A, 1,6 km" or "Uppmätt vid A, 1,6 km (max, min) och B, 18 km (nederbörd)". */
@@ -42,7 +43,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     h("span", null, h("b", { class: "mono" }, ok ? deg(d.tmax) : "–"), " / ", ok ? deg(d.tmin) : "–"),
     h("span", null, h("b", { class: "mono" }, ok && d.pr !== null ? fmt(d.pr, 1) : "–"), " mm",
       // the station's daily sum does not cover this calendar day, so say which hours it does
-      ok && d.pr !== null && d.prKind === "daily" ? h("span", { class: "prh", title: "Uppmätt dygnssumma, kl " + dailyPrHours(n, tz, offset) }, " kl " + dailyPrHours(n, tz, offset)) : null),
+      ok && d.pr !== null && d.prKind === "daily" ? h("span", { class: "prh", title: "Uppmätt dygnssumma, kl " + dailyPrHours(n, tz, offset, d.prFrom) }, " kl " + dailyPrHours(n, tz, offset, d.prFrom)) : null),
     isNow
       ? (nowObs
         ? h("span", { class: "obs", id: "obsLine" }, h("b", { class: "mono" }, deg(nowObs.t)), ` uppmätt nu vid ${nowObs.station.name}, ${km(nowObs.station.km)}`)
@@ -89,7 +90,7 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     const hrs = hourly.length
       ? `Timvärden: ${hourly.join(" och ")} uppmätt, ${model ? `övrigt modell (${model})` : "övrigt saknas"}.`
       : model ? `Timvärden: modell (${model}).` : "Timvärden saknas.";
-    const prLabel = d.prKind === "daily" ? `nederbörd kl ${dailyPrHours(n, tz, offset)} till nästa dag` : "nederbörd";
+    const prLabel = d.prKind === "daily" ? `nederbörd kl ${dailyPrHours(n, tz, offset, d.prFrom)} till nästa dag` : "nederbörd";
     note = `${stationLine(d.stn, prLabel)}. ${hrs}`;
   } else if (isPast) note = `Ingen station i närheten med data för dagen. Källa: modell, ${SRC[d.src] || "okänd"}.`;
   else note = `Källa: ${SRC[d.src] || "okänd"}${d.src === "met" ? " (byar saknas)" : ""}${nowObs ? `. Nu: SMHI ${nowObs.station.name}` : ""}`;

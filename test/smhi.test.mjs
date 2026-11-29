@@ -143,6 +143,11 @@ test("past days: measured at the nearest station, cached forever", async () => {
   assert.equal(d.tmax, -1.3);
   assert.equal(d.tmin, -3.5);
   assert.equal(d.pr, 0);
+  assert.equal(d.prKind, "hourly", "julafton 2025: the station's hourly precipitation from the archive");
+  assert.equal(d.stn.pr.name, "Stockholm-Observatoriekullen A");
+  assert.ok(calls.some((u) => u.includes("/parameter/7/station/98230/period/corrected-archive")));
+  assert.ok(data.day(JUL + 1).hours[12].pMeasured, "25 Dec: 0.1 mm at 11 UTC = 12 local");
+  assert.equal(data.day(JUL + 1).hours[12].p, 0.1);
   assert.equal(d.depth, 0);
   assert.equal(d.stn.tmax.name, "Stockholm-Observatoriekullen A");
   assert.ok(hasData(d));
@@ -418,4 +423,47 @@ test("day view: SMHI's daily precipitation is labelled with its local hours", as
   const A = { name: "A", km: 1.6 }, B = { name: "B", km: 18 };
   assert.equal(stationLine({ tmax: A, pr: B }, "nederbörd kl 08–08 till nästa dag"), "Uppmätt vid A, 1,6 km (max) och B, 18 km (nederbörd kl 08–08 till nästa dag)");
   assert.equal(stationLine({ tmax: A, hours: A }), "Uppmätt vid A, 1,6 km");
+});
+
+test("hourly precipitation counts only with every hour of the day; a far station does not replace a near daily sum", async () => {
+  const { StationLayer, PRH_EXTRA_KM } = await import("../js/stations.js");
+  const layer = new StationLayer({ net: {}, cache: new MemoryCache(), now: () => FIXTURE_NOW });
+  layer.setPlace(STOCKHOLM, TZ);
+  const today = dayNum("2026-11-28");
+  const put = (iso, arr) => layer.series.set(layer.key(smhi.P.prh, "1", "archive"), { at: FIXTURE_NOW, values: new Map([[iso, arr]]) });
+  const n = dayNum("2025-06-19");
+  put("2025-06-19", Array.from({ length: 24 }, (_, h) => (h === 5 ? null : 0)));
+  assert.equal(layer.value(smhi.P.prh, "1", n, today), null, "one hour missing on a 24-hour day: not used");
+  put("2025-06-19", Array(24).fill(0));
+  assert.ok(layer.value(smhi.P.prh, "1", n, today));
+  const spring = dayNum("2025-03-30");
+  put("2025-03-30", Array.from({ length: 24 }, (_, h) => (h === 2 ? null : 0)));
+  assert.equal(layer.hoursIn(spring), 23);
+  assert.ok(layer.value(smhi.P.prh, "1", spring, today), "spring DST: 23 hours is the whole day");
+  // dayFields: hourly from 25 km away, daily sum from 2 km: the daily sum stays, labelled from 08
+  const near = { id: "2", name: "Nära", km: 2 }, far = { id: "1", name: "Långt", km: 2 + PRH_EXTRA_KM + 13 };
+  layer._list = { at: FIXTURE_NOW, stations: [] };
+  layer.candidates = (p) => (p === smhi.P.prh ? [far] : p === smhi.P.pr ? [near] : []);
+  layer.value = (p, id) => (p === smhi.P.prh ? Array(24).fill(0.5) : p === smhi.P.pr && id === "2" ? 3.8 : null);
+  const f = layer.dayFields(n, today);
+  assert.equal(f.hourP, undefined); assert.equal(f.pr, 3.8); assert.equal(f.prFrom, 8);
+  layer.memo = new Map();
+  far.km = 6;
+  assert.ok(layer.dayFields(n, today).hourP, "a station a few km farther is fine");
+});
+
+test("day symbol follows the measured hours: rain in daylight makes a rainy day, measured dry removes model rain", async () => {
+  const { daySymbol } = await import("../js/model.js");
+  const n = dayNum("2026-06-19");
+  const model = (cond) => ({ date: "2026-06-19", n, tmax: 26, tmin: 14, mean: 20, pr: 0, snowf: 0, depth: 0, wind: 4, gust: 10, dir: 0, cond, src: "om-archive", fetchedAt: 0,
+    hours: Array.from({ length: 24 }, () => ({ t: 20, p: cond === "rain" ? 0.5 : 0, w: 3, g: 5, dir: 0, cond })) });
+  const A = { name: "A", km: 1 };
+  const wet = overlayStation(model("sun"), n, { hourP: Array.from({ length: 24 }, (_, h) => (h === 14 ? 3.1 : h === 15 ? 0.7 : 0)), src: { hourP: A } });
+  assert.equal(daySymbol(wet, STOCKHOLM, TZ), "rain");
+  const dry = overlayStation(model("rain"), n, { hourP: Array(24).fill(0), src: { hourP: A } });
+  assert.notEqual(daySymbol(dry, STOCKHOLM, TZ), "rain");
+  assert.equal(dry.pr, 0);
+  // no hour and no measured temperature in January: snow from the day's max
+  const jan = overlayStation(undefined, dayNum("2026-01-10"), { tmax: -4, tmin: -9, hourP: Array.from({ length: 24 }, (_, h) => (h === 3 ? 1 : 0)), src: { hourP: A, tmax: A } });
+  assert.equal(jan.hours[3].cond, "snow");
 });

@@ -116,16 +116,34 @@ export function observedNow(lists, place, nowMs, maxKm = MAX_KM) {
 }
 
 /* ---------- history per station ---------- */
-/** Daily params -> Map(iso -> value). Hourly temperature -> Map(iso -> Array(24)) in the place's time zone. */
+/** Daily params -> Map(iso -> value). Hourly params -> Map(iso -> Array(24)) in the place's time zone. */
 function collect(p, tz) {
   const m = new Map();
+  // Intl formatting per row is slow on hourly archives (tens of thousands of rows): the offset is worked out
+  // once per UTC date and reused when it is the same at both ends of that date (no DST change in it).
+  const offsets = new Map(); // UTC day number -> offset ms, or null when it changes during the day
+  const local = (ms) => {
+    const d = Math.floor(ms / 864e5);
+    let off = offsets.get(d);
+    if (off === undefined) {
+      const at = (t) => { const lp = localParts(t, tz); return lp.n * 864e5 + lp.hour * 36e5 + lp.minute * 6e4 - Math.floor(t / 6e4) * 6e4; };
+      const a = at(d * 864e5), b = at(d * 864e5 + 23 * 36e5);
+      off = a === b ? a : null;
+      if (offsets.size > 50000) offsets.clear();
+      offsets.set(d, off);
+    }
+    if (off === null) return localParts(ms, tz);
+    const w = new Date(ms + off);
+    const iso = w.toISOString().slice(0, 10);
+    return { iso, n: dayNum(iso), hour: w.getUTCHours(), minute: w.getUTCMinutes() };
+  };
   return {
     m,
     daily(iso, raw) { const v = smhiValue(p, raw); if (v !== null && Number.isFinite(dayNum(iso))) m.set(iso, v); },
     instant(ms, raw) {
       const v = smhiValue(p, raw);
       if (v === null || !Number.isFinite(ms)) return;
-      const lp = localParts(ms, tz);
+      const lp = local(ms);
       if (HOURLY.has(p)) {
         let a = m.get(lp.iso); if (!a) { a = new Array(24).fill(null); m.set(lp.iso, a); }
         // the hour repeated when DST ends: temperature keeps the first reading, precipitation adds both

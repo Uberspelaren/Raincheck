@@ -4,7 +4,7 @@
 //    nearest has no value that day); its series is fetched lazily (latest-months JSON for the last
 //    ~140 days, the corrected-archive CSV for older days) and kept in IndexedDB. A failed series is not
 //    asked for again for 10 minutes. Anything missing falls back to the model (Open-Meteo / ERA5).
-import { hasData, haversineKm, isoOf } from "./model.js";
+import { DAY_MS, hasData, haversineKm, isoOf, localHourToUtc, localParts } from "./model.js";
 import * as smhi from "./providers/smhi.js";
 
 export const LIST_TTL_MS = 24 * 3600e3;
@@ -112,20 +112,32 @@ export class StationLayer {
   periods(p, n, today) {
     const out = [];
     // the hourly temperature archive is several MB: model hours instead. Hourly precipitation is kept only at
-    // automatic stations for recent years (about 0.8 MB), and without it the day total cannot match the hours.
+    // automatic stations, mostly for recent years (0.1–0.8 MB gzipped, up to 7.5 MB parsed), and without it
+    // the day total cannot match the hours.
     if (n < today - ARCHIVE_AFTER_DAYS && p !== smhi.P.t) out.push("archive");
     if (n >= today - MONTHS_SPAN_DAYS) out.push("months");
     return out;
   }
-  // hourly precipitation: only the nearest station (its archive is about 0.8 MB, and many stations have gaps)
+  // hourly precipitation: only the nearest station (its archive can be large, and many stations have gaps)
   candidates(p, n) { return this.smhi.stationsFor(this.near(), this.place, p, n).slice(0, p === smhi.P.prh ? 1 : MAX_CANDIDATES); }
   value(p, id, n, today) {
     const iso = isoOf(n);
     for (const period of this.periods(p, n, today)) {
       const v = this.series.get(this.key(p, id, period))?.values.get(iso);
-      if (v !== undefined && v !== null && (!smhi.HOURLY.has(p) || hourlyOk(p, v))) return v;
+      if (v !== undefined && v !== null && (!smhi.HOURLY.has(p) || hourlyOk(p, v, this.hoursIn(n)))) return v;
     }
     return null;
+  }
+  /** Clock hours in local day n: 24, 23 on the spring DST day (25 in autumn, which the 24 slots hold as 24). */
+  hoursIn(n) {
+    const k = `${this.tz}|${n}`;
+    let h = this._hoursIn?.get(k);
+    if (h === undefined) {
+      if (!this._hoursIn || this._hoursIn.size > 5000) this._hoursIn = new Map();
+      h = Math.min(24, Math.round((localHourToUtc(n + 1, 0, this.tz) - localHourToUtc(n, 0, this.tz)) / 36e5));
+      this._hoursIn.set(k, h);
+    }
+    return h;
   }
   failedRecently(k) { const t = this.failedAt.get(k); return t !== undefined && this.now() - t < FAIL_RETRY_MS; }
 
@@ -200,8 +212,9 @@ export class StationLayer {
             const k = this.key(p, st.id, period);
             if (tried.has(k)) continue;
             const prev = jobs.get(k);
-            const iso = isoOf(n);
-            jobs.set(k, [p, st.id, period, prev && prev[3] > iso ? prev[3] : iso]);
+            // the archive is refreshed for a missing day only when latest-months does not cover that day
+            const iso = period === "archive" && n >= today - MONTHS_SPAN_DAYS ? null : isoOf(n);
+            jobs.set(k, [p, st.id, period, prev && (iso === null || (prev[3] && prev[3] > iso)) ? prev[3] : iso]);
           }
         }
       }
@@ -238,15 +251,20 @@ export class StationLayer {
         break;
       }
     }
+    // a nearby daily sum beats hourly values from a station much farther away
+    if (out.hourP && out.src.pr && out.src.hourP.km > out.src.pr.km + PRH_EXTRA_KM) { delete out.hourP; delete out.src.hourP; }
+    if (out.pr !== undefined && !out.hourP) out.prFrom = localParts(n * DAY_MS + 6 * 36e5, this.tz).hour; // 06 UTC in local time
     const res = any ? out : null;
     this.memo.set(n, res);
     return res;
   }
 }
 
-/** Enough hours of a day: temperature needs half of them; precipitation a full day (23 on the spring DST day),
- *  since its hours are summed into the day's total. */
-const hourlyOk = (p, v) => Array.isArray(v) && v.filter((x) => x !== null).length >= (p === smhi.P.prh ? 23 : 12);
+/** Enough hours of a day: temperature needs half of them; precipitation every hour the day has (23 on the
+ *  spring DST day), since its hours are summed into the day's total and a gap would keep a model hour. */
+const hourlyOk = (p, v, hours = 24) => Array.isArray(v) && v.filter((x) => x !== null).length >= (p === smhi.P.prh ? hours : 12);
+/** Hourly precipitation from a station much farther away than the one with the daily sum is not used. */
+export const PRH_EXTRA_KM = 10;
 
 const lastKey = (values) => { let m = null; for (const k of values instanceof Map ? values.keys() : Object.keys(values)) if (!m || k > m) m = k; return m; };
 
@@ -268,7 +286,7 @@ export function overlayStation(day, n, s) {
       const t = s.hourT ? s.hourT[h] : null;
       if (t !== null && t !== undefined) x = { ...(x || empty), t, measured: true };
       const p = s.hourP ? s.hourP[h] : null;
-      if (p !== null && p !== undefined) x = { ...(x || empty), p, pMeasured: true, cond: measuredCond(x?.cond ?? null, p, x?.t ?? null) };
+      if (p !== null && p !== undefined) x = { ...(x || empty), p, pMeasured: true, cond: measuredCond(x?.cond ?? null, p, x?.t ?? o.tmax) };
       return x;
     });
   }
@@ -277,7 +295,7 @@ export function overlayStation(day, n, s) {
     src.pr = s.src.hourP;
     delete src.hourP;
     o.prKind = "hourly";
-  } else if (src.pr) o.prKind = "daily"; // the 06–06 UTC sum
+  } else if (src.pr) { o.prKind = "daily"; o.prFrom = s.prFrom ?? null; } // the 06–06 UTC sum; prFrom: its local start hour
   if (!hasData(o)) return day;
   return o;
 }

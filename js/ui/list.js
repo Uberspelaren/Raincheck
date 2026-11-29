@@ -16,12 +16,14 @@ export function renderRow(n, { today, getDay, symbol = (x) => x.cond }) {
   const pr = ok && x.pr !== null ? x.pr : null;
   // whole millimetres from 10 mm up: "123 mm" fits the column where "123,4 mm" would not
   const prc = pr === null ? "–" : pr < 0.1 ? "0 mm" : `${fmt(pr, pr >= 9.95 ? 0 : 1)} mm`;
+  // a station's daily sum runs from 08 (07 in winter) to the next morning: say so to screen readers
+  const prSpan = pr !== null && x.prKind === "daily" && Number.isInteger(x.prFrom) ? ` kl ${String(x.prFrom).padStart(2, "0")}–${String(x.prFrom).padStart(2, "0")}` : "";
   const pcls = pr === null || pr < 0.1 ? "pr" : cond === "snow" ? "pr snowy" : "pr wet";
   const bar = h("i");
   if (ok && x.tmin !== null && x.tmax !== null) bar.style.background = `linear-gradient(90deg,${tempColor(x.tmin)},${tempColor(x.tmax)})`;
   const src = n < today && ok ? (measured ? ", uppmätt vid väderstation" : ", modelldata") : "";
   const label = ok
-    ? `${dateStr(n)}${l ? ", " + l.name : ""}, ${COND[cond] || "okänt väder"}, ${deg(x.tmax)} till ${deg(x.tmin)}, ${prc}${src}`
+    ? `${dateStr(n)}${l ? ", " + l.name : ""}, ${COND[cond] || "okänt väder"}, ${deg(x.tmax)} till ${deg(x.tmin)}, ${prc}${prSpan}${src}`
     : `${dateStr(n)}${l ? ", " + l.name : ""}, data saknas`;
   return h("button", { class: cls, dataset: { n: String(n) }, "aria-label": label, type: "button" },
     h("span", { class: "dd" }, h("b", null, dayName(n, today)), h("small", null, `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`)),
