@@ -418,8 +418,19 @@ test("overlayStation: the model's snow follows the station's measured precipitat
   assert.equal(o.pr, 0.2);
   assert.equal(o.hours[7].cond, "rain", "drizzle at +7° is not snow");
   assert.equal(o.hours[19].cond, "cloud", "dry when the station measured nothing");
-  assert.equal(o.snowf, 0.2, "no more new snow than the measured water");
+  assert.equal(o.snowf, 0, "no new snow when no hour shown is snow");
   assert.notEqual(daySymbol(o, { lat: 59.33, lon: 18.07 }, "Europe/Stockholm", 7200), "snow");
+  // Göteborg A the same day: rain showers 0.9 mm and 0.2 mm in the evening at +6–9°, model snow showers
+  const gbgP = Array.from({ length: 24 }, (_, h) => (h === 17 ? 0.9 : h === 19 ? 0.2 : 0));
+  const gbgHours = hours.map((x, h) => ({ ...x, t: h >= 17 ? 6 : 9, cond: h >= 17 && h <= 20 ? "snow" : "cloud" }));
+  const g = overlayStation({ ...model, hours: gbgHours }, n, { pr: 1.1, hourly: { p: gbgP }, src: { pr: A, hourly: { p: A } } });
+  assert.equal(g.hours[17].cond, "rain"); assert.equal(g.hours[19].cond, "rain"); assert.equal(g.hours[18].cond, "cloud");
+  assert.equal(g.snowf, 0);
+  assert.equal(daySymbol(g, { lat: 57.67, lon: 11.93 }, "Europe/Stockholm", 7200), "rain");
+  // a real cold snow hour keeps its share of the new snow
+  const coldHours = hours.map((x) => ({ ...x, t: -2, cond: "snow" }));
+  const c = overlayStation({ ...model, hours: coldHours }, n, { pr: 1.1, hourly: { p: gbgP }, src: { pr: A, hourly: { p: A } } });
+  assert.equal(c.snowf, 1.1);
 });
 
 test("past days: hourly precipitation from the nearest station sets the total, and only a whole day counts", async () => {

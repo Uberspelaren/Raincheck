@@ -342,8 +342,11 @@ export function overlayStation(day, n, s) {
     o.pr = Math.round(s.hourly.p.reduce((a, v) => a + (v ?? 0), 0) * 10) / 10;
     src.pr = s.src.hourly.p;
     o.prKind = "hourly";
-    // the model's new snow cannot exceed what the station measured over the same hours (1 mm water ≈ 1 cm snow, generous)
-    if (o.snowf !== null && o.snowf !== undefined && o.snowf > o.pr) o.snowf = o.pr;
+    // the model's new snow cannot exceed the water the station measured in the hours shown as snow (1 mm ≈ 1 cm, generous)
+    if (o.snowf !== null && o.snowf !== undefined && o.hours) {
+      const snowMm = Math.round(o.hours.reduce((a, h) => a + (h && h.cond === "snow" && h.m?.p ? h.p ?? 0 : 0), 0) * 10) / 10;
+      if (o.snowf > snowMm) o.snowf = snowMm;
+    }
   } else if (src.pr) { o.prKind = "daily"; o.prFrom = s.prFrom ?? null; } // the 06–06 UTC sum; prFrom: its local start hour
   if (!hasData(o)) return day;
   return o;
