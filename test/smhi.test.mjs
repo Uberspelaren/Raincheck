@@ -12,7 +12,7 @@ import { WeatherData } from "../js/data.js";
 import * as smhi from "../js/providers/smhi.js";
 import { overlayStation, measuredCond, NOW_TTL_MS } from "../js/stations.js";
 import { buildStationList, run as runStations, ACTIVE } from "../scripts/smhi-stations.mjs";
-import { cleanPlace, dayNum, hasData, STOCKHOLM } from "../js/model.js";
+import { cleanPlace, dayNum, daySymbol, hasData, STOCKHOLM } from "../js/model.js";
 import { fixture, mockFetch, FIX, FIXTURE_NOW } from "./helpers/fixtures.mjs";
 
 const TZ = "Europe/Stockholm";
@@ -399,6 +399,38 @@ test("measuredCond: the hour's symbol agrees with what the station measured", ()
   assert.equal(measuredCond("rain", 0, 10), "cloud");
   assert.equal(measuredCond("part", 0.1, 10), "part", "a trace is not a rainy hour");
   assert.equal(measuredCond(null, 0.6, null), "rain");
+  // 25 Apr 2026, Stockholm: 0.1 mm at +7° next to the model's snow is drizzle, not snow
+  assert.equal(measuredCond("snow", 0.1, 7), "rain");
+  assert.equal(measuredCond("snow", 1.2, 6), "rain");
+  assert.equal(measuredCond("snow", 0.1, 1), "snow", "wet snow near freezing stays");
+  assert.equal(measuredCond("snow", 0.1, null), "snow");
+});
+
+test("overlayStation: the model's snow follows the station's measured precipitation", () => {
+  const n = dayNum("2026-04-25");
+  // ERA5-like day: snow symbols in the morning and evening, 1.4 cm of new snow
+  const hours = Array.from({ length: 24 }, (_, h) => ({ t: h < 13 ? 7 : 3, p: [7, 8, 19, 20].includes(h) ? 0.4 : 0, w: 4, g: 8, dir: 270,
+    cond: [7, 8, 19, 20].includes(h) ? "snow" : "cloud" }));
+  const model = { date: "2026-04-25", n, tmax: 11, tmin: 1.5, mean: 6, pr: 1.6, snowf: 1.4, depth: 0, wind: 4, gust: 8, dir: 270, cond: "snow", src: "om", fetchedAt: 1, hours };
+  const A = { id: "98230", name: "Stockholm-Observatoriekullen A", km: 1.4 };
+  const hourP = Array.from({ length: 24 }, (_, h) => (h === 7 || h === 8 ? 0.1 : 0));
+  const o = overlayStation(model, n, { pr: 0.1, hourly: { p: hourP }, src: { pr: A, hourly: { p: A } } });
+  assert.equal(o.pr, 0.2);
+  assert.equal(o.hours[7].cond, "rain", "drizzle at +7° is not snow");
+  assert.equal(o.hours[19].cond, "cloud", "dry when the station measured nothing");
+  assert.equal(o.snowf, 0, "no new snow when no hour shown is snow");
+  assert.notEqual(daySymbol(o, { lat: 59.33, lon: 18.07 }, "Europe/Stockholm", 7200), "snow");
+  // Göteborg A the same day: rain showers 0.9 mm and 0.2 mm in the evening at +6–9°, model snow showers
+  const gbgP = Array.from({ length: 24 }, (_, h) => (h === 17 ? 0.9 : h === 19 ? 0.2 : 0));
+  const gbgHours = hours.map((x, h) => ({ ...x, t: h >= 17 ? 6 : 9, cond: h >= 17 && h <= 20 ? "snow" : "cloud" }));
+  const g = overlayStation({ ...model, hours: gbgHours }, n, { pr: 1.1, hourly: { p: gbgP }, src: { pr: A, hourly: { p: A } } });
+  assert.equal(g.hours[17].cond, "rain"); assert.equal(g.hours[19].cond, "rain"); assert.equal(g.hours[18].cond, "cloud");
+  assert.equal(g.snowf, 0);
+  assert.equal(daySymbol(g, { lat: 57.67, lon: 11.93 }, "Europe/Stockholm", 7200), "rain");
+  // a real cold snow hour keeps its share of the new snow
+  const coldHours = hours.map((x) => ({ ...x, t: -2, cond: "snow" }));
+  const c = overlayStation({ ...model, hours: coldHours }, n, { pr: 1.1, hourly: { p: gbgP }, src: { pr: A, hourly: { p: A } } });
+  assert.equal(c.snowf, 1.1);
 });
 
 test("past days: hourly precipitation from the nearest station sets the total, and only a whole day counts", async () => {
