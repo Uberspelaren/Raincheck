@@ -302,6 +302,15 @@ test("Open-Meteo down (429): forecast from MET Norway with a notice", { skip }, 
   await waitRows(page);
   await page.waitForFunction(() => document.getElementById("statusText").textContent.includes("MET Norway"));
   await page.screenshot({ path: path.join(OUT, "fallback-met.png") });
+
+  // far ahead MET only steps every 6 hours: four rows "01–07" … "19–01", not 24 rows of dashes
+  await page.click(`.row[data-n="${dayNum("2026-12-03")}"]`);
+  await page.waitForFunction(() => document.querySelectorAll("#htb tr").length > 0);
+  await page.waitForTimeout(400);
+  const rows = await page.$$eval("#htb tr", (trs) => trs.map((t) => ({ time: t.cells[0].textContent, temp: /\d°/.test(t.textContent) })));
+  assert.deepEqual(rows.map((r) => r.time), ["01–07", "07–13", "13–19", "19–01"]);
+  assert.ok(rows.every((r) => r.temp));
+  await page.screenshot({ path: path.join(OUT, "fallback-met-6h.png") });
   await ctx.close();
 });
 

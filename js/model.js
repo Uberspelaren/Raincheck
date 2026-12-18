@@ -211,6 +211,9 @@ export function cleanHour(h) {
     t: num(h.t, ...LIMITS.t), p: num(h.p, ...LIMITS.p), w: num(h.w, ...LIMITS.w), g: num(h.g, ...LIMITS.w),
     dir: num(h.dir, ...LIMITS.dir), cond: CONDS.includes(h.cond) ? h.cond : null,
   };
+  // a value that stands for several hours (MET's 6-hour steps): how many, this hour included
+  const span = num(h.span, 1, 6);
+  if (span !== null && Math.round(span) > 1) o.span = Math.round(span);
   return o.t === null && o.p === null && o.w === null && o.cond === null ? null : o;
 }
 const SOURCES = ["om", "om-archive", "met", "snapshot"];
@@ -334,11 +337,27 @@ export function metCond(symbol) {
 }
 const SEVERITY = { snow: 4, rain: 3, cloud: 2, part: 1, sun: 0, moon: 0 };
 const WET = (c) => c === "rain" || c === "snow";
+/** Hours with each multi-hour value (MET's 6-hour steps) copied into the empty hours it stands for,
+ *  its precipitation shared evenly, so symbol rules count a 6-hour step as six hours. */
+export function spreadHours(hours) {
+  if (!Array.isArray(hours) || !hours.some((h) => h && h.span > 1)) return hours;
+  const out = hours.slice();
+  hours.forEach((h, i) => {
+    if (!h || !(h.span > 1)) return;
+    const end = Math.min(out.length, i + h.span);
+    const part = { ...h, p: h.p === null || h.p === undefined ? h.p : h.p / h.span };
+    delete part.span;
+    out[i] = part;
+    for (let j = i + 1; j < end; j++) if (!out[j]) out[j] = part;
+  });
+  return out;
+}
+
 /** A daily condition from hourly ones. `inWindow(hour)` limits it to part of the day (default: all hours). */
 export function dayCondFromHours(hours, inWindow = null) {
   const windowed = typeof inWindow === "function";
   if (!windowed) inWindow = () => true;
-  const all = (hours || []).map((h, i) => (h && h.cond && inWindow(i) ? h : null));
+  const all = (spreadHours(hours) || []).map((h, i) => (h && h.cond && inWindow(i) ? h : null));
   const hs = all.filter(Boolean);
   if (!hs.length) return null;
   const wet = hs.filter((h) => WET(h.cond));
@@ -382,16 +401,17 @@ export function daySymbol(d, place, tz, offsetSeconds = 0) {
   const key = `${place?.lat},${place?.lon},${tz},${offsetSeconds},${d.pr},${d.cond},${d.tmax}`;
   const hit = DAY_SYMBOL_CACHE.get(d);
   if (hit && hit.key === key && hit.hours === d.hours) return hit.cond;
-  const withCond = (pred) => d.hours.reduce((c, h, i) => c + (h && h.cond && pred(i) ? 1 : 0), 0);
+  const hours = spreadHours(d.hours);
+  const withCond = (pred) => hours.reduce((c, h, i) => c + (h && h.cond && pred(i) ? 1 : 0), 0);
   let cond = null;
   if (withCond(() => true) >= 3) {
     const sun = daylightMask(place, d.n, tz, offsetSeconds);
     const lit = (i) => sun[i] === true;
     const inWindow = withCond(lit) >= 3 ? lit : (i) => i >= 6 && i <= 17;
-    cond = dayCondFromHours(d.hours, inWindow);
+    cond = dayCondFromHours(hours, inWindow);
   }
   if (!WET(cond) && d.pr !== null && d.pr >= NIGHT_WET_MM) {
-    const wet = d.hours.filter((h) => h && WET(h.cond));
+    const wet = hours.filter((h) => h && WET(h.cond));
     cond = wet.length ? wetType(wet) : WET(d.cond) ? d.cond : d.tmax !== null && d.tmax <= 0 ? "snow" : "rain";
   }
   cond = cond ?? d.cond ?? null;

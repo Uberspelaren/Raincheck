@@ -89,8 +89,19 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     const meas = has.filter((x) => fs.some((f) => x.m?.[f])).length;
     mixed[col] = meas > 0 && meas < has.length;
   }
+  // A value that stands for several hours (MET's 6-hour steps far ahead) is one row, "07–13", and the
+  // empty hours it covers get no row of their own. The same goes for the first hours of the day that
+  // the day before's last step reaches into.
+  const prev = getDay(n - 1);
+  let skipTo = 0;
+  (prev?.hours || []).forEach((x, i) => { if (x && x.span > 1) skipTo = Math.max(skipTo, i + x.span - 24); });
   for (let hr = 0; hr < 24; hr++) {
     const x = hourRows[hr];
+    if (!x && hr < skipTo) continue;
+    const span = x && x.span > 1 ? x.span : 1;
+    if (span > 1) skipTo = Math.max(skipTo, hr + span);
+    const label = span > 1 ? `${hh(hr)}–${hh((hr + span) % 24)}` : hh(hr);
+    const isCur = now >= hr && now < hr + span;
     const t = x ? x.t : null;
     const p = x ? x.p : null;
     const tempCls = t === null ? "na" : Math.round(t) > 0 ? "tp" : "tm";
@@ -108,8 +119,10 @@ export function renderDetail({ n, today, getDay, normals, currentHour, start, en
     const m = (x && x.m) || {};
     const mc = (cls, on) => [cls, on ? "m" : ""].filter(Boolean).join(" ") || null;
     const anyM = Object.values(m).some(Boolean);
-    rows.push(h("tr", { class: hr === now ? "cur" : null, title: anyM ? `Uppmätt: ${MEAS_SV.filter(([f]) => m[f]).map(([, sv]) => sv).join(", ")}` : null },
-      h("td", null, String(hr).padStart(2, "0")),
+    const title = anyM ? `Uppmätt: ${MEAS_SV.filter(([f]) => m[f]).map(([, sv]) => sv).join(", ")}`
+      : span > 1 ? `Prognos för kl ${label}: temperatur och vind vid ${hh(hr)}, nederbörd för hela perioden` : null;
+    rows.push(h("tr", { class: [isCur ? "cur" : "", span > 1 ? "span" : ""].filter(Boolean).join(" ") || null, title },
+      h("td", null, label),
       h("td", null, icon(x ? dayNightCond(x.cond, isDaylight(place, n, hr, tz, offset)) : null)),
       h("td", { class: mc(tempCls, mixed.t && m.t) }, deg(t)),
       h("td", { class: mc("p", mixed.p && m.p) }, p === null ? (x ? "" : "–") : p < 0.05 ? "" : fmt(p, 1)),

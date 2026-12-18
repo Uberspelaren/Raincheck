@@ -2,7 +2,7 @@
 // The canvas is as wide as the viewport and sticky inside a wide track, and is redrawn for the visible
 // window on each frame, so the ribbon can span decades without a giant canvas.
 // Programmatic moves set scrollLeft directly (no smooth scroll); scrubbing renders once per frame.
-import { dt, landmarks, MON } from "../model.js";
+import { dn, dt, landmarks, MON } from "../model.js";
 
 /** Coarse adjustment: about 3 px per day, a month ≈ 90 px. */
 export const PX = 3;
@@ -61,8 +61,18 @@ export function createRibbon({ rib, track, canvas, range, onScrub }) {
     if (today >= n0 && today <= n1) {
       const xt = x(today) + PX / 2;
       g.fillStyle = c("--accent"); g.fillRect(xt - 1, 24, 2, 18);
-      // beside the marker, clear of the needle at the centre
-      g.font = "600 9px 'IBM Plex Mono', monospace"; g.textAlign = "left"; g.fillText("IDAG", xt + 5, 12); g.textAlign = "center";
+      // Beside the marker, below the holiday dots (y 8), and on whichever side keeps it clear of the
+      // needle at the centre: a few days ahead of today the needle used to cut through the label.
+      g.font = "600 9px 'IBM Plex Mono', monospace";
+      const w = g.measureText("IDAG").width, gap = 5, pad = 4;
+      const right = !(xt + gap < off + pad && xt + gap + w > off - pad);
+      const lx = right ? xt + gap : xt - gap - w;
+      // the year label (y 15–23, right of 1 January) takes that row in early January; then go up by the dots
+      const jan = x(dn(dt(today).getUTCFullYear(), 0, 1)) + 3;
+      const y = lx < jan + 34 && lx + w > jan ? 12 : 21;
+      g.textAlign = right ? "left" : "right";
+      g.fillText("IDAG", right ? xt + gap : xt - gap, y);
+      g.textAlign = "center";
     }
   }
 
