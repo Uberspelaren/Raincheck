@@ -95,6 +95,18 @@ test("met norway: UTC times become Stockholm-local days and hours", async () => 
   assert.equal(raw.properties.timeseries[0].time, "2026-11-28T14:00:00Z");
 });
 
+test("met norway: a 6-hour step stands for the hours up to the next one, with its 6-hour precipitation", async () => {
+  const days = await met.forecast(net(null), STOCKHOLM, TODAY, FIXTURE_NOW).then((r) => r.days);
+  const far = days.find((d) => d.date === "2026-12-03");
+  const filled = far.hours.map((h, i) => (h ? i : -1)).filter((i) => i >= 0);
+  assert.deepEqual(filled, [1, 7, 13, 19]); // 00, 06, 12, 18 UTC
+  assert.ok(far.hours.filter(Boolean).every((h) => h.span === 6));
+  const raw = fixture("met-compact.json").properties.timeseries.find((e) => e.time === "2026-12-03T06:00:00Z");
+  assert.equal(far.hours[7].p, raw.data.next_6_hours.details.precipitation_amount);
+  // the first, hourly day has no spans
+  assert.ok(days[0].hours.filter(Boolean).every((h) => h.span === undefined));
+});
+
 test("geocoding: results become clean places; none -> empty list", async () => {
   const r = await om.geocode(net(null), "Uppsala");
   assert.equal(r[0].name, "Uppsala");

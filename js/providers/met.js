@@ -11,9 +11,9 @@ export function parseMet(json, timezone, fetchedAt, today) {
   if (!Array.isArray(ts) || !ts.length) throw new FetchError("invalid", "no timeseries");
   const days = new Map(); // iso -> { hours[24], pr }
   let coveredUntil = -Infinity;
-  for (const e of ts.slice(0, 500)) {
-    const ms = Date.parse(e?.time);
-    if (!Number.isFinite(ms)) continue;
+  const list = ts.slice(0, 500).map((e) => ({ e, ms: Date.parse(e?.time) })).filter((x) => Number.isFinite(x.ms));
+  for (let i = 0; i < list.length; i++) {
+    const { e, ms } = list[i];
     const lp = localParts(ms, timezone);
     if (!Number.isFinite(lp.n)) continue;
     let day = days.get(lp.iso);
@@ -26,10 +26,15 @@ export function parseMet(json, timezone, fetchedAt, today) {
     if (p1 !== null) { p = p1; coveredUntil = ms + 3600e3; }
     else if (p6 !== null && ms >= coveredUntil) { p = p6; coveredUntil = ms + 6 * 3600e3; }
     if (p !== null) day.pr = (day.pr ?? 0) + p;
+    // Beyond about 2.5 days MET only has a step every 6 hours. Such a step stands for the hours up to the
+    // next one (at most 6), so the day view shows "07–13" with the 6-hour rain instead of five empty rows.
+    const next = list[i + 1]?.ms;
+    const span = p1 === null && n6 ? Math.max(1, Math.min(6, Number.isFinite(next) ? Math.round((next - ms) / 3600e3) : 6)) : 1;
     if (!day.hours[lp.hour]) {
       day.hours[lp.hour] = {
         t: inst.air_temperature, w: inst.wind_speed, g: inst.wind_speed_of_gust, dir: inst.wind_from_direction,
-        p: p1, cond: metCond(n1?.summary?.symbol_code ?? n6?.summary?.symbol_code),
+        p: span > 1 ? p6 : p1, cond: metCond(n1?.summary?.symbol_code ?? n6?.summary?.symbol_code),
+        ...(span > 1 ? { span } : {}),
       };
     }
   }

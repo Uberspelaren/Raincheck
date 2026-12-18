@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   dayNum, isoOf, localParts, todayIn, midsommarafton, landmarks, landmarkAt, previousLandmark, makeNav, frostStreak,
   iceEstimate, computeNormals, normalFor, insights, rel, fmt, deg, wmoCond, metCond, cleanDay, mergeDay, readSnapshot,
-  cleanPlace, yearBefore, spanStr, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours,
+  cleanPlace, yearBefore, spanStr, monthsBetween, headerLabel, dailyMean, cleanNormals, dayCondFromHours, spreadHours, cleanHour,
   sunAltitude, localHourToUtc, isDaylight, dayNightCond, daySymbol, STOCKHOLM,
 } from "../js/model.js";
 
@@ -350,4 +350,20 @@ test("daySymbol: recomputed when a day's hours or amount change, and works on st
   const model = { ...dayWith("2026-12-03", hoursOf("sun", { 0: "cloud", 1: "cloud" })), cond: "cloud" };
   const o = overlayStation(model, model.n, { tmax: 9, pr: 0, hourly: { t: Array(24).fill(6) }, src: {} });
   assert.equal(daySymbol(o, STOCKHOLM, "Europe/Stockholm"), "sun");
+});
+
+test("spreadHours: a 6-hour step fills the empty hours it covers, rain shared evenly; cleanHour keeps the span", () => {
+  const hours = new Array(24).fill(null);
+  hours[7] = cleanHour({ t: 5, p: 6, cond: "rain", span: 6 });
+  hours[13] = cleanHour({ t: 6, p: 0, cond: "cloud", span: 6 });
+  assert.equal(hours[7].span, 6);
+  assert.equal(cleanHour({ t: 5, span: 1 }).span, undefined);
+  const s = spreadHours(hours);
+  assert.equal(s.filter(Boolean).length, 12);
+  assert.equal(s[12].cond, "rain");
+  assert.equal(s[12].p, 1);
+  assert.equal(s[7].span, undefined);
+  assert.equal(hours[8], null, "the input is not changed");
+  // one 6 mm step counts as six wet hours, not one
+  assert.equal(dayCondFromHours(hours), "rain");
 });
