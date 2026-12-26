@@ -188,6 +188,55 @@ test("tap a day: sheet with all 24 hourly rows visible above the dock", { skip }
   await ctx.close();
 });
 
+test("day view: a sideways swipe moves one day, a vertical one only scrolls", { skip }, async () => {
+  const touch = await browser.newContext({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, locale: "sv-SE", timezoneId: "Europe/Stockholm", hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  const { ctx, page, errors } = await newPage({ ctx: touch });
+  await page.goto(srv.url);
+  await waitRows(page);
+  const today = dayNum("2026-11-28");
+  await page.tap(`.row[data-n="${today + 1}"]`);
+  await page.waitForTimeout(400);
+  // real touch input, so touch-action and the browser's own scrolling take part
+  const cdp = await ctx.newCDPSession(page);
+  const send = (type, ...pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  async function drag([x0, y0], [x1, y1], { steps = 10, stepMs = 16, hold = null } = {}) {
+    await send("touchStart", [x0, y0]);
+    for (let i = 1; i <= steps; i++) {
+      await send("touchMove", [x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps]);
+      await page.waitForTimeout(stepMs);
+    }
+    if (hold) await hold();
+    await send("touchEnd");
+    await page.waitForTimeout(350);
+  }
+  const detail = () => page.evaluate(() => window.__raincheck.detail);
+  const shift = () => page.$eval("#dayBody", (b) => b.style.transform);
+
+  await drag([280, 300], [120, 305], { hold: async () => assert.match(await shift(), /translateX\(-\d/, "the content follows the finger") });
+  assert.equal(await detail(), today + 2, "finger to the left: next day");
+  assert.match(await page.textContent("#dh"), /Måndag 30 nov 2026/);
+  assert.equal(await shift(), "", "the content is back in place");
+  await drag([40, 300], [340, 300]);
+  assert.equal(await detail(), today + 1, "finger to the right: previous day, one day also for a long swipe");
+  await drag([200, 300], [160, 300], { stepMs: 50 });
+  assert.equal(await detail(), today + 1, "a short slow drag changes nothing");
+  assert.equal(await shift(), "");
+
+  await drag([180, 450], [190, 200]);
+  assert.equal(await detail(), today + 1, "vertical scroll does not change day");
+  assert.ok(await page.$eval("#sheet", (s) => s.scrollTop) > 50, "the sheet scrolled");
+
+  // the last day: stays put, and the content springs back
+  const end = await page.evaluate(() => { while (!document.getElementById("nextDay").disabled) document.getElementById("nextDay").click(); return window.__raincheck.detail; });
+  await drag([280, 300], [120, 300]);
+  assert.equal(await detail(), end);
+  assert.equal(await shift(), "");
+  await page.tap("#back");
+  assert.equal(await detail(), null, "taps still work");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("records: a small button in the header opens the top lists; a tap travels to the day", { skip }, async () => {
   for (const scheme of ["light", "dark"]) {
     const { ctx, page, errors } = await newPage({ colorScheme: scheme });

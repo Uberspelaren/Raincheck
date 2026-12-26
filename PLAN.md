@@ -21,6 +21,7 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 
 ### Day view (tap a row)
 - A sheet over the list: back button, the date as title, prev/next day arrows.
+- **Swipe sideways = one day** (Henrik, 2026-12-26): finger to the left opens the next day, to the right the previous one, the same direction as on the list. The content follows the finger; vertical scroll is unaffected.
 - One summary line: Idag/Uppmätt/Prognos badge, condition, max/min, total precipitation, relative date.
 - **A dense hourly table like yr.no, all 24 hours visible without scrolling on a normal phone**: Tid, Väder (icon), Temp. (red above 0, blue at or below 0), Nedb. mm (blank when 0), Vind (byar) m/s with a direction arrow.
 - Below the table: "Is på sjön" (days in a row with daily mean below 0, plus a rough ice estimate h ≈ 2.4·√(freezing degree days) cm with the warning "Kontrollera alltid isen på plats"), snow depth ("Vit jul?" on julafton), and the difference from normal for the date.
