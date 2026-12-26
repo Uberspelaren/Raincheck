@@ -106,16 +106,18 @@ async function boot() {
   }
 
   /* ---------- navigation ---------- */
+  /** New content glides in from the side it was fetched from: dir > 0 from the right, dir < 0 from the left. */
+  function slideIn(el, dir) {
+    if (reduced()) return;
+    el.style.transition = "none"; el.style.transform = `translateX(${dir > 0 ? 36 : -36}px)`; el.style.opacity = ".2";
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = ""; el.style.transform = ""; el.style.opacity = ""; }));
+  }
   function go(n, dir) {
     n = nav.clampA(n);
     if (n === anchor) return;
     dir = dir ?? Math.sign(n - anchor);
     anchor = n;
-    const r = $("rows");
-    if (!reduced()) {
-      r.style.transition = "none"; r.style.transform = `translateX(${dir > 0 ? 36 : -36}px)`; r.style.opacity = ".2";
-      requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transition = ""; r.style.transform = ""; r.style.opacity = ""; }));
-    }
+    slideIn($("rows"), dir);
     renderAll();
     needData();
     try { navigator.vibrate && navigator.vibrate(8); } catch { /* not supported */ }
@@ -185,6 +187,45 @@ async function boot() {
     const r = e.target.closest(".row");
     if (r) openDetail(+r.dataset.n);
   });
+
+  /* ---------- swipe on the open day: one day per swipe ---------- */
+  // Same direction as the list: finger to the right goes back in time. Touch and pen only, so a mouse can
+  // still select text in the table; mouse users have the arrow buttons and keys.
+  const dayBody = $("dayBody");
+  let ds = null; // the finger being followed: { id, x, y, t, locked }
+  sheet.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    if (!e.isPrimary) { endDaySwipe(null); return; } // a second finger is a pinch, not a swipe
+    ds = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), locked: false };
+  });
+  sheet.addEventListener("pointermove", (e) => {
+    if (!ds || e.pointerId !== ds.id) return;
+    const dx = e.clientX - ds.x, dy = e.clientY - ds.y;
+    if (!ds.locked) {
+      if (Math.abs(dx) <= 8 && Math.abs(dy) <= 8) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { ds = null; return; } // vertical: the sheet scrolls
+      ds.locked = true;
+      // the table is redrawn when data arrives, which would drop the finger's own target
+      try { sheet.setPointerCapture(ds.id); } catch { /* gone */ }
+    }
+    const atEnd = nav.clampD(detail + (dx > 0 ? -1 : 1)) === detail;
+    dayBody.style.transition = "none"; dayBody.style.transform = `translateX(${dx * (atEnd ? 0.12 : 0.5)}px)`;
+  });
+  function endDaySwipe(e) {
+    if (!ds || (e && e.pointerId !== ds.id)) return;
+    const { x, t, locked } = ds;
+    ds = null;
+    dayBody.style.transition = ""; dayBody.style.transform = "";
+    if (!locked || !e || detail === null) return;
+    const dx = e.clientX - x, v = Math.abs(dx) / Math.max(1, performance.now() - t);
+    // a deliberate drag, or a short quick flick
+    if (Math.abs(dx) < 60 && !(Math.abs(dx) >= 28 && v > 0.4)) return;
+    const k = dx > 0 ? -1 : 1, was = detail;
+    stepDetail(k);
+    if (detail !== was) slideIn(dayBody, k);
+  }
+  sheet.addEventListener("pointerup", endDaySwipe);
+  sheet.addEventListener("pointercancel", (e) => { if (ds && e.pointerId === ds.id) endDaySwipe(null); });
 
   document.addEventListener("keydown", (e) => {
     if (e.target.closest && e.target.closest("input,textarea")) return;

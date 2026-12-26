@@ -8,7 +8,7 @@ The reviewer goes through every point for each pull request and reports pass / f
 - The ribbon is the coarse control (about 3 px per day) and moves the list live.
 - Short swipe = 7 days, long swipe = previous julafton, left swipe forward; drag label and meter shown.
 - Date ribbon shows only dates, no rectangle, follows instantly.
-- Day view: all 24 hourly rows visible before scrolling at 390 × 720; columns Tid, Väder, Temp., Nedb. mm, Vind (byar) m/s with arrow.
+- Day view: all 24 hourly rows visible before scrolling at 390 × 720; columns Tid, Väder, Temp., Nedb. mm, Vind (byar) m/s with arrow. A sideways swipe moves one day; vertical scroll still works.
 - Swedish text, light and dark themes.
 - `npm run test:visual` passes: no overlap or clipping at 360/390/430 px phones, iPad portrait and landscape, and desktop, with extreme data. Look at the screenshots in `test-results/visual/` for anything the check cannot judge (balance, alignment).
 
