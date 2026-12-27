@@ -9,7 +9,7 @@ import { createDayList } from "./ui/list.js";
 import { renderDetail } from "./ui/sheet.js";
 import { createRecordsPanel } from "./ui/records.js";
 import { createRibbon } from "./ui/ribbon.js";
-import { applyTheme, createPlacePanel, geolocateOnce, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
+import { applyTheme, createPlacePanel, lastPosition, locate, placePicked, positionDue, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
 
 const RECORDS_PREFETCH_DELAY_MS = 4000;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -22,7 +22,8 @@ async function boot() {
   const cache = await openCache();
   const data = new WeatherData({ cache, net, log: (where, e) => console.warn(`[raincheck] ${where}:`, e?.message || e) });
   const firstRun = !storedPlace();
-  let place = storedPlace() || STOCKHOLM;
+  // the first open of the day starts where the device was last found, until the position is in
+  let place = (positionDue() && lastPosition()) || storedPlace() || STOCKHOLM;
   await data.setPlace(place);
 
   // anchor = first of the ten days; detail = open day or null
@@ -276,17 +277,35 @@ async function boot() {
   });
 
   /* ---------- place ---------- */
-  async function switchPlace(p) {
+  let picks = 0;
+  /** keepView: stay on the days (and the open day) on screen instead of going to today. */
+  async function switchPlace(p, { keepView = false } = {}) {
     place = p; savePlace(p);
     records.close({ restoreFocus: false });
     await data.setPlace(p);
+    if (place !== p) return; // another place was picked meanwhile
     refreshToday();
-    today = data.today(); nav = makeNav(today); anchor = today;
-    if (detail !== null) closeDetail();
+    if (!keepView) {
+      anchor = today;
+      if (detail !== null) closeDetail();
+    }
     ribbon.layout(); list.layout(); renderAll();
+    if (detail !== null) data.getNormals();
     await data.refreshForecast();
+    if (place !== p) return;
     needData();
     prefetchRecords();
+  }
+  function pickPlace(p) { picks++; placePicked(); return switchPlace(p); }
+  /** The first open of the day: go to the current position, unless a place is picked while it is looked up. */
+  function locateForToday() {
+    if (!positionDue()) return;
+    const before = picks;
+    locate((p) => {
+      if (picks !== before) return;
+      if (p.id === place.id) savePlace(p); // already on screen; the next open today starts here too
+      else switchPlace(p, { keepView: true });
+    });
   }
   /** Start the records in the background once the ten days are up, so the list is ready when the trophy is
    *  tapped. Low priority: a few seconds after the forecast, paced, and not on a data-saving connection. */
@@ -297,7 +316,7 @@ async function boot() {
     const p = place;
     prefetchTimer = setTimeout(() => { if (place === p) data.ensureRecords(); }, RECORDS_PREFETCH_DELAY_MS);
   }
-  const panel = createPlacePanel({ getCurrent: () => place, onPick: switchPlace, search: (q) => geocode(net, q) });
+  const panel = createPlacePanel({ getCurrent: () => place, onPick: pickPlace, search: (q) => geocode(net, q) });
   $("placeBtn").addEventListener("click", () => panel.open());
 
   /* ---------- records: a top list per category; a tap travels to the day ---------- */
@@ -340,12 +359,13 @@ async function boot() {
   renderAll(); layout();
 
   /* ---------- data ---------- */
+  if (!firstRun) locateForToday(); // the very first time the question waits until there is weather behind it
   await data.refreshForecast();
   needData();
   prefetchRecords();
-  if (firstRun) geolocateOnce((p) => switchPlace(p));
+  if (firstRun) locateForToday();
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); locateForToday(); } });
   // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
   setInterval(() => {
     const before = today;

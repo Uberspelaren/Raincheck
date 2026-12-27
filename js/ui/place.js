@@ -1,8 +1,8 @@
-// Place: last place and favourites in localStorage, geolocation once, search via Open-Meteo geocoding.
-import { cleanPlace, STOCKHOLM } from "../model.js";
+// Place: last place and favourites in localStorage, geolocation at the first open of the day, search via Open-Meteo geocoding.
+import { cleanPlace, haversineKm, STOCKHOLM } from "../model.js";
 import { $, h, replace } from "./dom.js";
 
-const K = { place: "rc.place", favs: "rc.favs", geo: "rc.geoAsked", theme: "rc.theme" };
+const K = { place: "rc.place", favs: "rc.favs", pos: "rc.position", theme: "rc.theme" };
 const MAX_FAVS = 8;
 
 function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
@@ -16,22 +16,48 @@ export function favourites() {
 }
 const saveFavs = (f) => write(K.favs, f.slice(0, MAX_FAVS));
 
-/** Ask for the position once ever. Calls back with a place, or not at all. */
-export function geolocateOnce(onPlace, { force = false } = {}) {
-  if (!force && read(K.geo)) return;
-  write(K.geo, true);
-  if (!("geolocation" in navigator)) return;
+/** Positions this close to an earlier one count as the same place, so its cached weather and records are reused
+ *  (GPS never gives exactly the same numbers twice, and a place's id has only two decimals). */
+export const SAME_PLACE_KM = 3;
+const MAX_POSITIONS = 5;
+const POSITION_NAME = "Min position";
+function positions() {
+  const l = read(K.pos)?.places;
+  if (Array.isArray(l)) return l.map(cleanPlace).filter(Boolean).slice(0, MAX_POSITIONS);
+  const p = storedPlace(); // a position saved before this list existed
+  return p?.name === POSITION_NAME ? [p] : [];
+}
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }; // the device's own date
+
+/** The app starts each day on the current position: due until it is found or a place is picked that day. Never after a no. */
+export function positionDue() { const s = read(K.pos); return s?.refused !== true && s?.day !== localDay(); }
+/** Where the device was last found, or null. */
+export const lastPosition = () => positions()[0] || null;
+/** A place was picked by hand: keep it for the rest of the day. */
+export function placePicked() { write(K.pos, { ...read(K.pos), day: localDay() }); }
+
+/** Find the current position. Calls back with a place, or onFail when refused or unavailable. */
+export function locate(onPlace, onFail = () => {}) {
+  if (!("geolocation" in navigator)) { onFail(); return; }
   try {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const p = cleanPlace({ name: "Min position", region: "", lat: pos.coords.latitude, lon: pos.coords.longitude,
+        const found = cleanPlace({ name: POSITION_NAME, region: "", lat: pos.coords.latitude, lon: pos.coords.longitude,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-        if (p) onPlace(p);
+        if (!found) { onFail(); return; }
+        const known = positions();
+        const near = known.map((p) => ({ p, km: haversineKm(p, found) })).filter((x) => x.km <= SAME_PLACE_KM).sort((x, y) => x.km - y.km)[0];
+        const place = near ? near.p : found;
+        write(K.pos, { day: localDay(), places: [place, ...known.filter((p) => p.id !== place.id)].slice(0, MAX_POSITIONS) });
+        onPlace(place);
       },
-      () => { /* refused or unavailable: stay on the current place (Stockholm by default) */ },
+      (e) => {
+        if (e.code === 1) write(K.pos, { ...read(K.pos), refused: true }); // asked again only from "Min position"
+        onFail();
+      },
       { timeout: 10000, maximumAge: 30 * 60e3 },
     );
-  } catch { /* ignore */ }
+  } catch { onFail(); }
 }
 
 export function applyTheme(t = read(K.theme) || "auto") {
@@ -105,8 +131,9 @@ export function createPlacePanel({ getCurrent, onPick, search }) {
   });
   $("geoBtn").addEventListener("click", () => {
     note.textContent = "Hämtar position…";
-    geolocateOnce((p) => { note.textContent = ""; close(); onPick(p); }, { force: true });
-    setTimeout(() => { if (note.textContent === "Hämtar position…") note.textContent = "Kunde inte hämta positionen."; }, 11000);
+    const failed = () => { if (note.textContent === "Hämtar position…") note.textContent = "Kunde inte hämta positionen."; };
+    locate((p) => { note.textContent = ""; close(); onPick(p); }, failed);
+    setTimeout(failed, 11000); // a permission question left open answers nothing
   });
   $("themes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;

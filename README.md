@@ -47,6 +47,7 @@ Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429
 | `js/records.js` | pure: records chunks, top lists (one entry per event), validation of stored lists |
 | `js/data.js` | the fallback chain and stale-while-revalidate; lays SMHI station values over past days |
 | `js/stations.js`, `js/providers/smhi.js` | SMHI station data: station list, "just nu", per-station history (lazy, cached forever) |
+| `js/pace.js` | runs long background work in short slices so the page never freezes |
 | `js/cache.js` | IndexedDB (memory fallback when blocked) |
 | `js/ui/*.js` | list, ribbon, day sheet, place panel, records sheet |
 | `sw.js` | app shell offline, network first |

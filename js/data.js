@@ -67,7 +67,9 @@ export class WeatherData {
     this._recGen++; // an older run for any place stops at its next step
     clearTimeout(this._recResume);
     this._recFailedAt = 0;
-    const tz = await this.safe(() => this.cache.getMeta(place.id, "tz"));
+    // a known time zone needs nothing from the cache: the switch shows at once, also while the cache is busy writing
+    const tz = this.tz ? null : await this.safe(() => this.cache.getMeta(place.id, "tz"));
+    if (this.place !== place) return;
     if (!this.tz && tz && validTimeZone(tz.timezone)) this.tz = tz.timezone;
     if (tz && Number.isFinite(tz.offset)) this.offset = tz.offset;
     if (!this.tz) {
@@ -220,11 +222,12 @@ export class WeatherData {
       if (any) return this.setStatus({ layer: "cache", at: meta?.at || 0, errors, retry: true, text: `Visar sparad data från ${this.when(meta?.at)}` });
       return this.setStatus({ layer: "none", at: 0, errors, retry: true, text: "Ingen väderdata just nu." });
     };
-    this._inflight = run().catch((e) => {
+    const p = run().catch((e) => {
       this.log("chain", e);
       this.setStatus({ layer: "cache", retry: true, text: "Visar sparad data" });
-    }).finally(() => { this._inflight = null; }).then(() => this.status);
-    return this._inflight;
+    }).finally(() => { if (this._inflight === p) this._inflight = null; }).then(() => this.status); // another place may have its own by now
+    this._inflight = p;
+    return p;
   }
 
   /** Model history, then measured station values over it. Never rejects. */
@@ -421,7 +424,8 @@ export class WeatherData {
         if (this.stations.status !== "ok") complete = false;
         if (this.stations.status === "failed") break; // what is loaded is used; the next run asks again
       }
-      const depth = this.stations.measuredDays(SMHI_P.depth, START_N, last, today);
+      const depth = await this.stations.measuredDays(SMHI_P.depth, START_N, last, today);
+      if (this.place !== place) return null;
       const m = depth.size ? { depth } : null;
       if (complete) this._recMeasured = { place, today, at: this.now(), m };
       return m;

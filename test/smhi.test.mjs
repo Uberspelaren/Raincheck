@@ -12,7 +12,7 @@ import { WeatherData } from "../js/data.js";
 import * as smhi from "../js/providers/smhi.js";
 import { overlayStation, measuredCond, NOW_TTL_MS } from "../js/stations.js";
 import { buildStationList, run as runStations, ACTIVE } from "../scripts/smhi-stations.mjs";
-import { cleanPlace, dayNum, hasData, STOCKHOLM } from "../js/model.js";
+import { cleanPlace, dayNum, hasData, localParts, STOCKHOLM } from "../js/model.js";
 import { fixture, mockFetch, FIX, FIXTURE_NOW } from "./helpers/fixtures.mjs";
 
 const TZ = "Europe/Stockholm";
@@ -530,4 +530,19 @@ test("the source line's names come from the same table", async () => {
   const { hourlyLine } = await import("../js/ui/sheet.js");
   assert.equal(hourlyLine({ dir: { name: "B", km: 3 } }, null), "Timvärden uppmätta: vindriktning vid B; övrigt saknas.");
   for (const c of smhi.HOURLY.values()) assert.ok(c.sv && Array.isArray(c.limits), c.field);
+});
+
+test("archive rows land on the right local day around DST changes, in one go and in slices", async () => {
+  const rows = [];
+  for (const from of ["1945-03-20", "1980-03-30", "2025-03-25", "2025-10-20"]) {
+    for (let h = 0; h < 24 * 14; h++) rows.push(Date.parse(from + "T00:00Z") + h * 36e5);
+  }
+  const csv = "Datum;Tid (UTC);Snödjup;Kvalitet\n" + rows.map((ms, i) => { const s = new Date(ms).toISOString(); return `${s.slice(0, 10)};${s.slice(11, 19)};${(i % 200) / 100};G`; }).join("\n");
+  for (const tz of ["Europe/Stockholm", "Europe/Berlin", "America/New_York", "Asia/Kolkata", null]) {
+    const want = new Map();
+    rows.forEach((ms, i) => want.set(localParts(ms, tz).iso, i % 200));
+    const got = smhi.parseArchiveCsv(csv, smhi.P.depth, tz);
+    assert.deepEqual([...got].map(([k, v]) => [k, Math.round(v)]), [...want], String(tz));
+    assert.deepEqual(await smhi.parseArchiveCsvPaced(csv, smhi.P.depth, tz), got);
+  }
 });
