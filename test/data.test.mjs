@@ -246,3 +246,19 @@ test("first run with an empty cache says 'Hämtar väder…' at once", async () 
   assert.equal(texts[0], "Hämtar väder…");
   assert.equal(data.status.text, null);
 });
+
+test("switching place does not wait for a busy cache, and the old place's fetch does not end the new one's", async () => {
+  const { data, cache } = await make();
+  const old = data.refreshForecast();
+  const getMeta = cache.getMeta;
+  cache.getMeta = () => new Promise(() => {}); // IndexedDB busy with a long write
+  const other = { ...STOCKHOLM, id: "59.86,17.64", name: "Uppsala", lat: 59.86, lon: 17.64 };
+  await data.setPlace(other);
+  assert.equal(data.place, other);
+  cache.getMeta = getMeta;
+  const run = data.refreshForecast();
+  await Promise.race([old, new Promise((r) => setTimeout(r, 50))]);
+  assert.ok(data._inflight === null || data._inflight === run);
+  await run;
+  assert.ok(data.hasForecast());
+});

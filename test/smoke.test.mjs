@@ -453,6 +453,74 @@ test("place search: results are text, never markup; picking one switches place",
   await ctx.close();
 });
 
+test("the first open of the day starts on the current position; a picked place stays that day", { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block",
+    permissions: ["geolocation"], geolocation: { latitude: 59.8586, longitude: 17.6389 } });
+  const { page, errors } = await newPage({ ctx });
+  await page.addInitScript(() => {
+    if (localStorage["rc.place"]) return;
+    const gbg = { name: "Göteborg", region: "Sverige", lat: 57.71, lon: 11.97, timezone: "Europe/Stockholm" };
+    localStorage["rc.place"] = JSON.stringify(gbg); localStorage["rc.favs"] = JSON.stringify([gbg]);
+  });
+  const named = (name) => page.waitForFunction((n) => document.getElementById("placeName").textContent === n, name, { timeout: 8000 });
+  const placeId = () => page.evaluate(() => window.__raincheck.data.place.id);
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => !!window.__raincheck); await waitRows(page); };
+  await page.goto(srv.url);
+  await named("Min position");
+  await waitRows(page);
+  assert.equal(await placeId(), "59.86,17.64");
+
+  // picked by hand: stays for the rest of the day
+  await page.click("#placeBtn");
+  await page.click("#favs .pbtn");
+  await named("Göteborg");
+  await reload();
+  await page.waitForTimeout(300);
+  assert.equal(await page.textContent("#placeName"), "Göteborg");
+
+  // the next day, a kilometre away: the position again, as the same place (its cache and records are reused)
+  await ctx.setGeolocation({ latitude: 59.8686, longitude: 17.6389 });
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 864e5));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // resumed, not reloaded
+  await named("Min position");
+  assert.equal(await placeId(), "59.86,17.64");
+  await reload();
+  assert.equal(await page.textContent("#placeName"), "Min position", "and it is still there at the next open");
+
+  // the day after, somewhere else: the open day stays open
+  await ctx.setGeolocation({ latitude: 58.41, longitude: 15.62 });
+  const day = dayNum("2026-11-30");
+  await page.click(`.row[data-n="${day}"]`);
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 2 * 864e5));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForFunction(() => window.__raincheck.data.place.id === "58.41,15.62");
+  assert.equal(await page.evaluate(() => window.__raincheck.detail), day);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("position refused: the last place stays and the app does not ask again", { skip }, async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.addInitScript(() => {
+    window.__asked = 0;
+    navigator.geolocation.getCurrentPosition = (ok, fail) => { window.__asked++; setTimeout(() => fail({ code: 1 }), 0); };
+  });
+  await page.goto(srv.url);
+  await waitRows(page);
+  await page.waitForFunction(() => window.__asked === 1);
+  assert.equal(await page.textContent("#placeName"), "Stockholm");
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 864e5));
+  await page.reload();
+  await waitRows(page);
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.__asked), 0);
+  await page.click("#placeBtn");
+  await page.click("#geoBtn");
+  await page.waitForFunction(() => /Kunde inte hämta positionen/.test(document.getElementById("searchNote").textContent));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("today rolls over at local midnight while the app stays open", { skip }, async () => {
   const ctx = await browser.newContext({ viewport: VIEW, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block" });
   await routeData(ctx);

@@ -6,6 +6,7 @@
 //   5 precipitation, daily sum (06–06 UTC) 8 snow depth, daily at 06 UTC (metres)
 //   4 wind speed, 10-min mean, hourly     21 wind gust, hourly max     3 wind direction, 10-min mean
 //   7 precipitation, hourly sum (the hour ending at the time given, like Open-Meteo's hourly precipitation)
+import { pacer } from "../pace.js";
 import { FetchError } from "../net.js";
 import { cleanText, dayNum, haversineKm, localParts, num, LIMITS } from "../model.js";
 
@@ -133,26 +134,37 @@ export function observedNow(lists, place, nowMs, maxKm = MAX_KM) {
 }
 
 /* ---------- history per station ---------- */
+// Intl formatting per row is slow on station archives (tens of thousands of rows), so the UTC offset is worked
+// out once per 8-day block and reused when it is the same at both ends of the block (no DST change in it).
+// In a block with a change it is worked out per UTC date. Kept per time zone, shared by every series.
+const BLOCK_DAYS = 8;
+const OFFSETS = new Map(); // time zone -> Map(block or "d" + UTC day number -> offset ms, or null when it changes inside)
+function offsetAt(ms, tz) {
+  let known = OFFSETS.get(tz);
+  if (!known) { if (OFFSETS.size > 20) OFFSETS.clear(); OFFSETS.set(tz, (known = new Map())); }
+  const at = (t) => { const lp = localParts(t, tz); return lp.n * 864e5 + lp.hour * 36e5 + lp.minute * 6e4 - Math.floor(t / 6e4) * 6e4; };
+  const span = (key, from, days) => {
+    let off = known.get(key);
+    if (off === undefined) {
+      const a = at(from * 864e5);
+      off = a === at((from + days) * 864e5 - 36e5) ? a : null;
+      if (known.size > 50000) known.clear();
+      known.set(key, off);
+    }
+    return off;
+  };
+  const d = Math.floor(ms / 864e5), block = Math.floor(d / BLOCK_DAYS);
+  return span(block, block * BLOCK_DAYS, BLOCK_DAYS) ?? span("d" + d, d, 1);
+}
+
 /** Daily params -> Map(iso -> value). Hourly params -> Map(iso -> Array(24)) in the place's time zone. */
 function collect(p, tz) {
   const m = new Map();
-  // Intl formatting per row is slow on hourly archives (tens of thousands of rows): the offset is worked out
-  // once per UTC date and reused when it is the same at both ends of that date (no DST change in it).
-  const offsets = new Map(); // UTC day number -> offset ms, or null when it changes during the day
   const local = (ms) => {
-    const d = Math.floor(ms / 864e5);
-    let off = offsets.get(d);
-    if (off === undefined) {
-      const at = (t) => { const lp = localParts(t, tz); return lp.n * 864e5 + lp.hour * 36e5 + lp.minute * 6e4 - Math.floor(t / 6e4) * 6e4; };
-      const a = at(d * 864e5), b = at(d * 864e5 + 23 * 36e5);
-      off = a === b ? a : null;
-      if (offsets.size > 50000) offsets.clear();
-      offsets.set(d, off);
-    }
+    const off = offsetAt(ms, tz);
     if (off === null) return localParts(ms, tz);
     const w = new Date(ms + off);
-    const iso = w.toISOString().slice(0, 10);
-    return { iso, n: dayNum(iso), hour: w.getUTCHours(), minute: w.getUTCMinutes() };
+    return { iso: w.toISOString().slice(0, 10), hour: w.getUTCHours() };
   };
   return {
     m,
@@ -183,8 +195,9 @@ export function parseMonthsJson(json, p, tz) {
   return c.m;
 }
 
+const ROWS_PER_STEP = 500;
 /** period/corrected-archive/data.csv. Two shapes: daily rows with "Representativt dygn", or Datum;Tid (UTC). */
-export function parseArchiveCsv(text, p, tz, fromIso = "1940-01-01") {
+function* archiveRows(text, p, tz, fromIso) {
   if (typeof text !== "string" || !text.includes(";")) throw new FetchError("invalid", "csv: not SMHI csv");
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
   const head = lines.findIndex((l) => /^Från Datum Tid \(UTC\);|^Datum;Tid \(UTC\);/.test(l));
@@ -192,6 +205,7 @@ export function parseArchiveCsv(text, p, tz, fromIso = "1940-01-01") {
   const daily = lines[head].startsWith("Från");
   const c = collect(p, tz);
   for (let i = head + 1; i < lines.length; i++) {
+    if (i % ROWS_PER_STEP === 0) yield; // a place to pause
     const f = lines[i].split(";");
     if (daily) {
       // Från;Till;Representativt dygn;value;quality
@@ -205,6 +219,20 @@ export function parseArchiveCsv(text, p, tz, fromIso = "1940-01-01") {
   }
   return c.m;
 }
+/** The whole archive in one go. */
+export function parseArchiveCsv(text, p, tz, fromIso = "1940-01-01") {
+  const rows = archiveRows(text, p, tz, fromIso);
+  for (;;) { const s = rows.next(); if (s.done) return s.value; }
+}
+/** The same in short slices, so an archive of 80 years never freezes the page. */
+export async function parseArchiveCsvPaced(text, p, tz, fromIso = "1940-01-01") {
+  const rows = archiveRows(text, p, tz, fromIso), pace = pacer();
+  for (;;) {
+    const s = rows.next();
+    if (s.done) return s.value;
+    if (pace.due()) await pace.rest();
+  }
+}
 
 export async function monthsSeries(net, p, id, tz) {
   if (!ID_RE.test(id)) throw new FetchError("invalid", "bad station id");
@@ -212,5 +240,5 @@ export async function monthsSeries(net, p, id, tz) {
 }
 export async function archiveSeries(net, p, id, tz) {
   if (!ID_RE.test(id)) throw new FetchError("invalid", "bad station id");
-  return parseArchiveCsv(await net.getText(`${SMHI}/parameter/${p}/station/${id}/period/corrected-archive/data.csv`), p, tz);
+  return parseArchiveCsvPaced(await net.getText(`${SMHI}/parameter/${p}/station/${id}/period/corrected-archive/data.csv`), p, tz);
 }

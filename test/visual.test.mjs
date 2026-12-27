@@ -102,7 +102,7 @@ async function open(size, colorScheme = "light") {
   const page = await ctx.newPage();
   await page.addInitScript((p) => {
     localStorage.setItem("rc.place", JSON.stringify(p));
-    localStorage.setItem("rc.geoAsked", "true");
+    localStorage.setItem("rc.position", JSON.stringify({ refused: true }));
   }, LONG_PLACE);
   await page.addInitScript(installChecker);
   await page.clock.setFixedTime(new Date(FIXTURE_NOW));

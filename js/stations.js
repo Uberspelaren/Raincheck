@@ -6,6 +6,7 @@
 //    asked for again for 10 minutes. Anything missing falls back to the model (Open-Meteo / ERA5).
 import { DAY_MS, hasData, haversineKm, isoOf, localHourToUtc, localParts } from "./model.js";
 import * as smhi from "./providers/smhi.js";
+import { pacer } from "./pace.js";
 
 export const LIST_TTL_MS = 24 * 3600e3;
 export const NOW_TTL_MS = 10 * 60e3;
@@ -209,12 +210,14 @@ export class StationLayer {
     this._failed = false;
     let changed = false;
     const tried = new Set();
+    const pace = pacer(); // the records ask for ten years at a time
     // round 1: the nearest station for every parameter and day (refreshes what is stale);
     // later rounds: the next station where the nearer ones had no value that day
     for (let round = 0; round < MAX_CANDIDATES && !this._failed; round++) {
       const jobs = new Map(); // key -> [p, id, period, needIso]
       for (const p of params) {
         for (let n = from; n <= to; n++) {
+          if (n % 16 === 0 && pace.due()) { await pace.rest(); if (this.place !== place) return false; }
           const cands = this.candidates(p, n);
           let st = null;
           if (round === 0) st = cands[0];
@@ -260,10 +263,15 @@ export class StationLayer {
     }
     return null;
   }
-  /** Measured values of parameter p over past days [from, to]: day number -> value. */
-  measuredDays(p, from, to, today) {
-    const out = new Map();
-    for (let n = from; n <= Math.min(to, today - 1); n++) { const m = this.measured(p, n, today); if (m) out.set(n, m.v); }
+  /** Measured values of parameter p over past days [from, to]: day number -> value. Worked out in short
+   *  slices; the place may change meanwhile, so the caller checks it before using the result. */
+  async measuredDays(p, from, to, today) {
+    const out = new Map(), pace = pacer(), place = this.place;
+    for (let n = from; n <= Math.min(to, today - 1); n++) {
+      if (n % 16 === 0 && pace.due()) { await pace.rest(); if (this.place !== place) break; }
+      const m = this.measured(p, n, today);
+      if (m) out.set(n, m.v);
+    }
     return out;
   }
 
