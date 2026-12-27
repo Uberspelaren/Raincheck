@@ -239,9 +239,13 @@ test("ensureRecords: chunks are paced, keep going in the background, tell what i
   const { data, calls, setNow, events } = await make({ pace: 20 });
   const t0 = Date.now();
   const p = data.ensureRecords();
-  await new Promise((r) => setTimeout(r, 50)); // about three chunks
-  const sent = calls.filter(isRecords).length;
-  assert.ok(sent >= 2 && sent <= 4, `paced: ${sent} chunks in ~50 ms at 20 ms each`);
+  // look when the third chunk is in, not after a fixed time: a busy machine runs the timers late
+  while (!(data.records?.chunksDone >= 3)) {
+    assert.ok(Date.now() - t0 < 5000, "three chunks arrive");
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  const sent = calls.filter(isRecords).length, ms = Date.now() - t0;
+  assert.ok(sent <= 1 + (ms + 5) / 20, `paced: ${sent} chunks in ${ms} ms at 20 ms each`);
   assert.equal(data.records.busy, true);
   assert.match(data.records.text, /^Hämtar 1940–20[01]4, ungefär 1 min kvar$/, "says which years are still coming");
   assert.ok(data.records.chunksDone < data.records.chunksAll);
