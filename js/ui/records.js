@@ -27,13 +27,13 @@ export function renderCategory(cat, list, { today, busy }) {
     items.length ? h("ol", { class: "rlist" }, items) : h("p", { class: "note left" }, empty));
 }
 
-export function createRecordsPanel({ getPlace, getView, today, onOpen, onRetry, onPick }) {
+export function createRecordsPanel({ getName, getView, today, onOpen, onRetry, onPick }) {
   const sheet = $("recSheet");
   let lastFocus = null;
   function render() {
     if (!isOpen()) return;
-    const v = getView(), place = getPlace();
-    $("rh").textContent = `Rekord · ${place.name}`;
+    const v = getView();
+    $("rh").textContent = `Rekord · ${getName()}`;
     $("recSub").textContent = (v && v.fromYear
       ? (!v.olderMissing
         ? `Dygnsvärden ${v.fromYear}–${v.toYear}, ERA5-modellen via Open-Meteo.`

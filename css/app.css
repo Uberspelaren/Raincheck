@@ -170,7 +170,9 @@ body.detail .quick{display:none}
 .pbtn b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pbtn small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pbtn.cur{border-color:var(--accent)}
-.del{border:1px solid var(--line);background:var(--surface);border-radius:14px;width:44px;cursor:pointer;color:var(--muted)}
+.del{border:1px solid var(--line);background:var(--surface);border-radius:14px;width:44px;flex:0 0 auto;padding:0;cursor:pointer;color:var(--muted);display:grid;place-items:center}
+.del svg{width:18px;height:18px}
+.plist .search{flex:1;min-width:0}
 .sub{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:10px 0 0}
 .themes{display:flex;gap:6px}
 .q.wide{align-self:flex-start}

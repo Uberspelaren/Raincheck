@@ -499,6 +499,75 @@ test("the first open of the day starts on the current position; a picked place s
   await ctx.close();
 });
 
+test("a favourite can be renamed; the name follows the place and goes with the favourite", { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2, locale: "sv-SE", timezoneId: "Europe/Stockholm", serviceWorkers: "block",
+    permissions: ["geolocation"], geolocation: { latitude: 59.8586, longitude: 17.6389 } });
+  const { page, errors } = await newPage({ ctx });
+  await page.addInitScript(() => {
+    if (localStorage["rc.place"]) return;
+    const gbg = { name: "Göteborg", region: "Sverige", lat: 57.71, lon: 11.97, timezone: "Europe/Stockholm" };
+    localStorage["rc.place"] = JSON.stringify(gbg); localStorage["rc.favs"] = JSON.stringify([gbg]); // saved before names existed
+  });
+  const named = (name) => page.waitForFunction((n) => document.getElementById("placeName").textContent === n, name, { timeout: 8000 });
+  const favs = () => page.$$eval("#favs .pbtn", (bs) => bs.map((b) => [b.querySelector("b").textContent, b.querySelector("small").textContent]));
+  await page.goto(srv.url);
+  await named("Min position");
+  await waitRows(page);
+
+  // saving the position asks for a name at once
+  await page.click("#placeBtn");
+  await page.waitForTimeout(400);
+  await page.click("#favBtn");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "favName");
+  await page.screenshot({ path: path.join(OUT, "favourite-rename.png") });
+  await page.keyboard.type("  <b>Hemma</b> ");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await favs(), [["Göteborg", "Sverige"], ["<b>Hemma</b>", "59.86, 17.64"]], "trimmed, and text rather than markup");
+  await page.click('[aria-label="Byt namn på <b>Hemma</b>"]');
+  await page.fill("#favName", "Hemma");
+  await page.click('#themes [data-theme="light"]');
+  assert.equal(await page.inputValue("#favName"), "Hemma", "changing theme keeps what is typed");
+  await page.click("#favs >> text=Spara");
+  assert.equal(await page.textContent("#placeName"), "Hemma", "the header follows at once");
+
+  // a searched place keeps its real name on the small line; Escape changes nothing
+  await page.click('[aria-label="Byt namn på Göteborg"]');
+  await page.fill("#favName", "Hos mamma");
+  await page.keyboard.press("Escape");
+  assert.equal((await favs())[0][0], "Göteborg");
+  await page.click('[aria-label="Byt namn på Göteborg"]');
+  await page.fill("#favName", "Hos mamma");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await favs(), [["Hos mamma", "Göteborg, Sverige"], ["Hemma", "59.86, 17.64"]]);
+  await page.screenshot({ path: path.join(OUT, "favourites-named.png") });
+  await page.click("#favs .pbtn");
+  await named("Hos mamma");
+  assert.equal(await page.textContent("#region"), "Göteborg, Sverige");
+
+  // it survives a restart, and the position found by GPS the next day is "Hemma"
+  await page.clock.setFixedTime(new Date(FIXTURE_NOW + 864e5));
+  await page.reload();
+  await named("Hemma");
+  await waitRows(page);
+  await page.waitForFunction(() => window.__raincheck);
+  await page.screenshot({ path: path.join(OUT, "favourite-main.png") });
+  await page.click("#recBtn");
+  assert.equal(await page.textContent("#rh"), "Rekord · Hemma");
+  await page.click("#recBack");
+  await page.waitForTimeout(350);
+
+  // an empty name gives the real one back, and so does removing the favourite
+  await page.click("#placeBtn");
+  await page.click('[aria-label="Byt namn på Hos mamma"]');
+  await page.fill("#favName", " ");
+  await page.keyboard.press("Enter");
+  assert.equal((await favs())[0][0], "Göteborg");
+  await page.click('[aria-label="Ta bort Hemma från favoriter"]');
+  assert.equal(await page.textContent("#placeName"), "Min position");
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test("position refused: the last place stays and the app does not ask again", { skip }, async () => {
   const { ctx, page, errors } = await newPage();
   await page.addInitScript(() => {

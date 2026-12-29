@@ -36,7 +36,7 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 - Range: 1940 (ERA5's first year) to about a week ago, from the Open-Meteo archive (daily values; see *Data*). The sheet says which years it covers and that it is model data.
 
 ### Place
-- Default: the first time the app is opened each day it starts on the current position; a place picked by hand stays for the rest of that day. If geolocation is refused it is not asked for again (except from "Min position"); if refused or unavailable, use the last place, else Stockholm. Search by name with the Open-Meteo geocoding API. Remember the last place and a few favourites in localStorage.
+- Default: the first time the app is opened each day it starts on the current position; a place picked by hand stays for the rest of that day. If geolocation is refused it is not asked for again (except from "Min position"); if refused or unavailable, use the last place, else Stockholm. Search by name with the Open-Meteo geocoding API. Remember the last place and a few favourites in localStorage. A favourite can be given an own name ("Hemma"), shown everywhere instead of the place name; its real name moves to the small line.
 
 ### Language and look
 - Swedish UI text. Fonts, colours, light/dark themes and layout as in the mockup.

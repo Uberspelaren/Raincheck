@@ -1,9 +1,9 @@
 // Place: last place and favourites in localStorage, geolocation at the first open of the day, search via Open-Meteo geocoding.
-import { cleanPlace, haversineKm, STOCKHOLM } from "../model.js";
-import { $, h, replace } from "./dom.js";
+import { cleanPlace, cleanText, haversineKm, STOCKHOLM } from "../model.js";
+import { $, h, icon, replace } from "./dom.js";
 
 const K = { place: "rc.place", favs: "rc.favs", pos: "rc.position", theme: "rc.theme" };
-const MAX_FAVS = 8;
+const MAX_FAVS = 8, MAX_LABEL = 30;
 
 function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
 function write(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage blocked */ } }
@@ -12,8 +12,10 @@ export const storedPlace = () => cleanPlace(read(K.place));
 export const savePlace = (p) => write(K.place, p);
 export function favourites() {
   const f = read(K.favs);
-  return Array.isArray(f) ? f.map(cleanPlace).filter(Boolean).slice(0, MAX_FAVS) : [];
+  return Array.isArray(f) ? f.map(cleanFav).filter(Boolean).slice(0, MAX_FAVS) : [];
 }
+/** A favourite is a place plus the user's own name for it ("Hemma"), or "" for none. */
+function cleanFav(f) { const p = cleanPlace(f); return p && { ...p, label: cleanText(f.label, MAX_LABEL) }; }
 const saveFavs = (f) => write(K.favs, f.slice(0, MAX_FAVS));
 
 /** Positions this close to an earlier one count as the same place, so its cached weather and records are reused
@@ -21,6 +23,13 @@ const saveFavs = (f) => write(K.favs, f.slice(0, MAX_FAVS));
 export const SAME_PLACE_KM = 3;
 const MAX_POSITIONS = 5;
 const POSITION_NAME = "Min position";
+/** What to call a place on screen: { name, region }. The favourite's own name wins wherever the place came from, so
+ *  the current position reads "Hemma" at home; the real name then moves to the small line. */
+export function placeTitle(p) {
+  const label = favourites().find((f) => f.id === p.id)?.label;
+  if (!label) return { name: p.name, region: p.region };
+  return { name: label, region: p.name === POSITION_NAME ? "" : [p.name, p.region].filter(Boolean).join(", ") };
+}
 function positions() {
   const l = read(K.pos)?.places;
   if (Array.isArray(l)) return l.map(cleanPlace).filter(Boolean).slice(0, MAX_POSITIONS);
@@ -66,29 +75,67 @@ export function applyTheme(t = read(K.theme) || "auto") {
   return t;
 }
 
-export function createPlacePanel({ getCurrent, onPick, search }) {
+export function createPlacePanel({ getCurrent, onPick, onFavsChange, search }) {
   const sheet = $("placeSheet"), input = $("search"), note = $("searchNote");
   let timer = 0, seq = 0;
+  let editing = null; // id of the favourite whose name is being edited
 
-  const item = (p, { onDelete } = {}) => {
+  const coords = (p) => `${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}`;
+  const item = (p, { name, region } = p) => {
     const cur = getCurrent();
     const li = h("li", null,
-      h("button", { class: "pbtn" + (cur && cur.id === p.id ? " cur" : ""), type: "button" }, h("b", null, p.name), h("small", null, p.region || `${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}`)));
+      h("button", { class: "pbtn" + (cur && cur.id === p.id ? " cur" : ""), type: "button" }, h("b", null, name), h("small", null, region || coords(p))));
     li.firstChild.addEventListener("click", () => { close(); onPick(p); });
-    if (onDelete) {
-      const del = h("button", { class: "del", type: "button", "aria-label": `Ta bort ${p.name} från favoriter` }, "×");
-      del.addEventListener("click", () => onDelete(p));
-      li.append(del);
-    }
     return li;
   };
+  function favItem(p) {
+    if (p.id === editing) return nameForm(p);
+    const title = placeTitle(p), li = item(p, title);
+    const edit = h("button", { class: "del", type: "button", "aria-label": `Byt namn på ${title.name}`, title: "Byt namn" }, icon("pen"));
+    edit.addEventListener("click", () => editName(p.id));
+    const del = h("button", { class: "del", type: "button", "aria-label": `Ta bort ${title.name} från favoriter` }, "×");
+    del.addEventListener("click", () => changeFavs(favourites().filter((f) => f.id !== p.id)));
+    li.append(edit, del);
+    return li;
+  }
+  /** The row while its name is edited: Enter or "Spara" saves, Escape or × leaves it as it was, empty gives the real name back. */
+  function nameForm(p) {
+    const field = h("input", { class: "search", id: "favName", type: "text", maxlength: MAX_LABEL, autocomplete: "off", spellcheck: "false",
+      enterkeyhint: "done", placeholder: "T.ex. Hemma", "aria-label": `Nytt namn på ${placeTitle(p).name}` });
+    field.value = p.label;
+    const cancel = () => { editing = null; renderFavs(); };
+    const save = () => {
+      const label = cleanText(field.value, MAX_LABEL);
+      editing = null;
+      changeFavs(favourites().map((f) => (f.id === p.id ? { ...f, label } : f)));
+    };
+    field.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") save();
+      if (e.key === "Escape") cancel();
+    });
+    const ok = h("button", { class: "q", type: "button" }, "Spara");
+    ok.addEventListener("click", save);
+    const no = h("button", { class: "del", type: "button", "aria-label": "Avbryt namnbytet" }, "×");
+    no.addEventListener("click", cancel);
+    return h("li", null, field, ok, no);
+  }
+  function editName(id) {
+    editing = id;
+    renderFavs();
+    $("favName")?.focus();
+    $("favName")?.select();
+  }
+  function changeFavs(favs) { saveFavs(favs); renderFavs(); onFavsChange(); }
   function renderFavs() {
     const favs = favourites();
-    replace($("favs"), favs.map((p) => item(p, { onDelete: (x) => { saveFavs(favourites().filter((f) => f.id !== x.id)); renderFavs(); } })));
+    replace($("favs"), favs.map(favItem));
     const cur = getCurrent();
     const isFav = cur && favs.some((f) => f.id === cur.id);
     $("favBtn").textContent = isFav ? "Sparad som favorit" : `Spara ${cur ? cur.name : ""} som favorit`;
     $("favBtn").disabled = !!isFav || favs.length >= MAX_FAVS;
+  }
+  function renderTheme() {
     const theme = read(K.theme) || "auto";
     for (const b of $("themes").querySelectorAll("button")) {
       b.classList.toggle("on", b.dataset.theme === theme);
@@ -112,7 +159,8 @@ export function createPlacePanel({ getCurrent, onPick, search }) {
     }
   }
   function open() {
-    renderFavs();
+    editing = null;
+    renderFavs(); renderTheme();
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
     setTimeout(() => input.focus({ preventScroll: true }), 50);
@@ -127,7 +175,9 @@ export function createPlacePanel({ getCurrent, onPick, search }) {
   $("placeBack").addEventListener("click", close);
   $("favBtn").addEventListener("click", () => {
     const cur = getCurrent(); if (!cur) return;
-    saveFavs([...favourites().filter((f) => f.id !== cur.id), cur]); renderFavs();
+    changeFavs([...favourites().filter((f) => f.id !== cur.id), cur]);
+    // "Min position" says nothing in a list of favourites: ask for a name at once (saved already, so it can be skipped)
+    if (cur.name === POSITION_NAME && favourites().some((f) => f.id === cur.id)) editName(cur.id);
   });
   $("geoBtn").addEventListener("click", () => {
     note.textContent = "Hämtar position…";
@@ -137,7 +187,7 @@ export function createPlacePanel({ getCurrent, onPick, search }) {
   });
   $("themes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    write(K.theme, b.dataset.theme); applyTheme(b.dataset.theme); renderFavs();
+    write(K.theme, b.dataset.theme); applyTheme(b.dataset.theme); renderTheme();
   });
   return { open, close, isOpen: () => sheet.classList.contains("open") };
 }

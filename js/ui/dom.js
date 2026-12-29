@@ -24,11 +24,11 @@ function append(el, c) {
   el.append(c instanceof Node ? c : document.createTextNode(String(c)));
 }
 
-/** Weather icon from the inline sprite; an empty box when the condition is unknown. */
+/** Weather icon (or the "pen") from the inline sprite; an empty box when the condition is unknown. */
 export function icon(cond) {
   const s = document.createElementNS(SVG, "svg");
   s.setAttribute("aria-hidden", "true");
-  if (CONDS.includes(cond)) {
+  if (CONDS.includes(cond) || cond === "pen") {
     const u = document.createElementNS(SVG, "use");
     u.setAttribute("href", `#i-${cond}`);
     s.append(u);
