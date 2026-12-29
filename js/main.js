@@ -9,7 +9,7 @@ import { createDayList } from "./ui/list.js";
 import { renderDetail } from "./ui/sheet.js";
 import { createRecordsPanel } from "./ui/records.js";
 import { createRibbon } from "./ui/ribbon.js";
-import { applyTheme, createPlacePanel, lastPosition, locate, placePicked, positionDue, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
+import { applyTheme, createPlacePanel, lastPosition, locate, placePicked, placeTitle, positionDue, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
 
 const RECORDS_PREFETCH_DELAY_MS = 4000;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -47,8 +47,9 @@ async function boot() {
 
   /* ---------- render ---------- */
   function renderHeader() {
-    $("placeName").textContent = place.name;
-    $("region").textContent = place.region || "Plats";
+    const title = placeTitle(place);
+    $("placeName").textContent = title.name;
+    $("region").textContent = title.region || "Plats";
     const last = anchor + SPAN - 1;
     $("span").textContent = spanStr(anchor, last, today);
     const hl = headerLabel(anchor, today);
@@ -316,12 +317,12 @@ async function boot() {
     const p = place;
     prefetchTimer = setTimeout(() => { if (place === p) data.ensureRecords(); }, RECORDS_PREFETCH_DELAY_MS);
   }
-  const panel = createPlacePanel({ getCurrent: () => place, onPick: pickPlace, search: (q) => geocode(net, q) });
+  const panel = createPlacePanel({ getCurrent: () => place, onPick: pickPlace, onFavsChange: renderHeader, search: (q) => geocode(net, q) });
   $("placeBtn").addEventListener("click", () => panel.open());
 
   /* ---------- records: a top list per category; a tap travels to the day ---------- */
   const records = createRecordsPanel({
-    getPlace: () => place, getView: () => data.records, today: () => today,
+    getName: () => placeTitle(place).name, getView: () => data.records, today: () => today,
     onOpen: () => data.ensureRecords(),
     onRetry: () => data.ensureRecords({ force: true }),
     onPick(n) {
