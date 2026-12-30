@@ -150,6 +150,7 @@ async function boot() {
     document.body.classList.remove("detail");
     sheet.classList.remove("open"); sheet.setAttribute("aria-hidden", "true");
     renderQuick(); ribbon.syncTo(focusDay());
+    diag.checkLayout("list");
     if (was !== null) $("rows").querySelector(`[data-n="${was}"]`)?.focus({ preventScroll: true });
   }
   function stepDetail(k) {
@@ -350,7 +351,7 @@ async function boot() {
     list.layout();
     list.scrollTo(anchor);
   }
-  addEventListener("resize", layout);
+  addEventListener("resize", () => { layout(); diag.checkLayout("list"); });
   // the status line comes and goes: the list box changes height, rows are re-sized so exactly ten fit
   if (typeof ResizeObserver === "function") {
     let lastH = 0;
@@ -373,7 +374,6 @@ async function boot() {
   needData();
   prefetchRecords();
   if (firstRun) locateForToday();
-  createConsent({ mayAsk: !firstRun });
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); locateForToday(); } });
   // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
@@ -382,6 +382,8 @@ async function boot() {
     refreshToday();
     if (today !== before) { renderAll(); data.refreshForecast(); needData(); }
   }, 60e3);
+
+  createConsent({ mayAsk: !firstRun });
 
   window.__raincheck = { data, get anchor() { return anchor; }, get detail() { return detail; } }; // for the smoke test and debugging
 }

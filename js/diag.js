@@ -34,7 +34,10 @@ export function cleanMessage(e) {
   if (name === "SyntaxError") return name; // JSON errors quote the text they could not read
   const msg = String(e?.message ?? "")
     .replace(/\b[a-z][a-z-]*:\/\/\S+/gi, "<url>")
-    .replace(/(reading |evaluating )?(["'“‘`])(.*?)(["'”’`])/g, (all, code) => (code ? all : "<text>"))
+    .replace(/“.*?”|‘.*?’/g, "<text>")
+    // an apostrophe inside a word ("can't") opens no quote; names of properties and code are ours and stay
+    .replace(/(^|[^A-Za-z])(["'`])(.*?)\2/g, (all, pre, q, inner, at, s) => (/(?:reading|evaluating|property)$/.test(s.slice(0, at)) ? all : `${pre}<text>`))
+    .replace(/\b[A-Z]\w+\/[A-Z]\w+/g, "<zone>")
     .replace(/-?\d+[.,]\d+/g, "<n>")
     .replace(/[^\x20-\x7e]/g, "?");
   return `${name}: ${msg}`.slice(0, 160);
@@ -66,8 +69,9 @@ export function createRage({ taps = 4, ms = 1200, px = 40 } = {}) {
   };
 }
 
-/** The element's id or class from the app's own markup, never its text: "#recBtn", ".row .tt". */
+/** The element's id or class from the app's own markup, never its text: "#recBtn", ".row .tt". Things a browser extension added are "other". */
 export function elementName(el) {
+  if (!el.closest(".app, .sheet, .dock, .ask")) return el === document.body ? "body" : "other";
   const one = (e) => (e.id ? `#${e.id}` : typeof e.className === "string" && e.className ? `.${e.className.trim().split(/\s+/)[0]}` : e.tagName.toLowerCase());
   const holder = el.closest("button, a, .row, .rrow, tr, [id]");
   return !holder || holder === el ? one(el) : `${one(holder)} ${one(el)}`;
@@ -131,8 +135,9 @@ export function layoutProblems(view) {
 
 /* ---------- collecting ---------- */
 
-let on = false, wired = false, issues = new Map(), rowsMs = 0, long = { n: 0, ms: 0 }, use = {}, activeMs = 0, visibleAt = 0;
+let on = false, wired = false, fromStart = false, issues = new Map(), rowsMs = 0, long = { n: 0, ms: 0 }, use = {}, activeMs = 0, visibleAt = 0;
 let sends = 0, lastSent = 0;
+const timers = {};
 const checked = new Set();
 
 function read() { try { return localStorage.getItem(KEY); } catch { return null; } }
@@ -163,12 +168,13 @@ export function sourceFailed(where, e) {
   else error(e, where);
 }
 /** The first time real temperatures are on screen. */
-export function rowsShown() { if (!rowsMs) rowsMs = Math.round(performance.now()); }
+export function rowsShown() { if (on && !rowsMs) rowsMs = Math.round(performance.now()); }
 export function opened(view) { if (on && VIEWS.includes(view)) use[view] = Math.min((use[view] || 0) + 1, 999); if (CHECK[view]) checkLayout(view); }
 /** Once per view and screen size, after the slide-in and with the fonts in place. */
 export function checkLayout(view) {
   if (!on) return;
-  setTimeout(async () => {
+  clearTimeout(timers[view]);
+  timers[view] = setTimeout(async () => {
     try {
       await document.fonts?.ready;
       const key = `${view} ${innerWidth}x${innerHeight}`;
@@ -185,8 +191,9 @@ function wire() {
   if (wired) return;
   wired = true;
   addEventListener("error", (e) => {
-    if (e.error) error(e.error);
-    else if (String(e.filename || "").startsWith(location.origin + "/")) error({ name: "Error", message: e.message, stack: `${e.filename}:${e.lineno}:${e.colno}` });
+    // a file the browser cannot parse has no stack: then the event itself says where
+    const [at = ""] = ownFrames(`${e.filename}:${e.lineno}:${e.colno}`, location.origin);
+    error(e.error || { name: "Error", message: e.message }, at);
   });
   addEventListener("unhandledrejection", (e) => error(e.reason));
   const rage = createRage();
@@ -200,17 +207,18 @@ function wire() {
   }, { capture: true, passive: true });
   try {
     new PerformanceObserver((l) => { if (on) for (const t of l.getEntries()) if (t.duration >= SLOW_TASK_MS) { long.n++; long.ms = Math.max(long.ms, Math.round(t.duration)); } })
-      .observe({ type: "longtask", buffered: true });
+      .observe({ type: "longtask", buffered: fromStart });
   } catch { /* only Chromium measures this */ }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); else visibleAt = performance.now(); });
   addEventListener("pagehide", flush);
+  addEventListener("storage", (e) => { if (e.key === KEY || e.key === null) { if (consent() !== "yes") stop(); } }); // turned off in another tab
 }
 function start() {
   if (on || !available()) return;
   on = true; visibleAt = performance.now();
   wire();
 }
-function stop() { on = false; issues = new Map(); use = {}; long = { n: 0, ms: 0 }; activeMs = 0; }
+function stop() { on = false; fromStart = false; rowsMs = 0; issues = new Map(); use = {}; long = { n: 0, ms: 0 }; activeMs = 0; }
 
 /** What is sent, and nothing else. */
 export function report() {
@@ -222,12 +230,13 @@ export function report() {
     ...describeDevice(navigator.userAgent, navigator.maxTouchPoints),
     w: innerWidth, h: Math.round(innerHeight / 10) * 10, dpr: Math.round((devicePixelRatio || 1) * 2) / 2,
     touch: navigator.maxTouchPoints > 0 ? 1 : 0, home: standalone ? 1 : 0, dark: theme === "dark" ? 1 : 0,
-    rows: rowsMs, long: long.n, longest: long.ms, mins: min < 1 ? "0-1" : min < 5 ? "1-5" : min < 15 ? "5-15" : "15+",
+    rows: fromStart ? rowsMs : null, long: long.n, longest: long.ms, mins: min < 1 ? "0-1" : min < 5 ? "1-5" : min < 15 ? "5-15" : "15+",
     use, issues: [...issues.values()],
   };
 }
 function flush() {
   if (!on) return;
+  if (consent() === "no") { stop(); return; }
   if (visibleAt) { activeMs += performance.now() - visibleAt; visibleAt = 0; }
   if (sends >= MAX_SENDS || (sends && !issues.size && Date.now() - lastSent < RESEND_MS)) return;
   const body = JSON.stringify(report());
@@ -239,4 +248,4 @@ function flush() {
   } catch { /* never disturb the app */ }
 }
 
-if (typeof document !== "undefined" && consent() === "yes") start();
+if (typeof document !== "undefined" && consent() === "yes") { fromStart = available(); start(); }

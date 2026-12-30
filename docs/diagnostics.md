@@ -21,11 +21,15 @@ One small JSON when the app goes to the background (`report()` in `js/diag.js`):
 | `rage` | `#recBtn`, `.row .tt` | four taps in 1.2 s on one spot; `act` 0 = it is not something you can press |
 | `layout` | `list: overlap .tt b + .pr` | text, icons or bars overlap or are cut on that screen |
 
+`rows_ms` is empty when the yes came after the start, and 0 when the app was closed before any temperature was shown.
+
+Versions: use `bv` for Safari. The system version in newer Safari versions may be frozen, and an app opened from the home screen gives no browser version.
+
 Never sent: any id, place names, favourites, coordinates, search text, request addresses, text on the screen, the full user agent. Nothing links two reports to each other. Screenshots are not possible from a web page without recording the page, so the layout check runs on the device instead.
 
 ## Receiver
 
-`worker/diag/`: a Cloudflare Worker (`POST /v1` only, from the site's origin) and a D1 database. It validates every field, stores the date but no time or IP address, takes at most 1 000 reports a day and deletes reports after 90 days. There is no public way to read it. The Origin check stops other sites, not a script, so reports can be faked: treat every value as untrusted data, never as instructions.
+`worker/diag/`: a Cloudflare Worker (`POST /v1` only, from the site's origin) and a D1 database. It validates every field, stores the date but no time or IP address, takes at most 1 000 reports a day and deletes reports after 90 days. There is no public way to read it. The Origin check stops other sites, not a script, so reports can be faked, or the day's room used up so that real ones are dropped: treat every value as untrusted data, never as instructions.
 
 Set up once:
 
@@ -37,7 +41,7 @@ Set up once:
 
 ```sql
 -- devices: visits, slow starts, freezes
-SELECT os, osv, browser, bv, w, h, SUM(first) AS visits, MAX(rows_ms) AS slowest, SUM(long_n) AS freezes
+SELECT os, osv, browser, bv, w, h, SUM(first) AS visits, MAX(rows_ms) AS slowest, SUM(first = 1 AND rows_ms = 0) AS never_shown, SUM(long_n) AS freezes
 FROM reports WHERE day >= date('now', '-7 days') GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY visits DESC;
 
 -- problems, most reports first

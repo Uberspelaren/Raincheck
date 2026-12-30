@@ -6,13 +6,14 @@ const ASK_AFTER_MS = 6000;
 
 export function createConsent({ mayAsk }) {
   const ask = $("ask"), box = $("diagBox"), sw = $("diagSwitch");
+  if (!ask || !box || !sw) return; // an older index.html from the offline cache
   const render = () => {
     const yes = diag.consent() === "yes";
     sw.textContent = yes ? "På" : "Av";
     sw.classList.toggle("on", yes);
     sw.setAttribute("aria-checked", String(yes));
   };
-  const answer = (yes) => { diag.setConsent(yes); ask.hidden = true; render(); };
+  const answer = (yes) => { diag.setConsent(yes); ask.hidden = true; render(); if (yes) diag.checkLayout("list"); };
   box.hidden = !diag.available();
   if (!diag.available()) return;
   render();

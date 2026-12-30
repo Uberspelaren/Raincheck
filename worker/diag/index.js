@@ -22,7 +22,7 @@ export function cleanReport(r) {
   return {
     app: int(r.app, 1e6), first: int(r.first, 1), os: pick(r.os, OS), osv: int(r.osv, 999), browser: pick(r.browser, BROWSERS), bv: int(r.bv, 9999),
     w: int(r.w, 10000), h: int(r.h, 10000), dpr: Number.isFinite(r.dpr) ? Math.min(10, Math.max(0, r.dpr)) : 0, touch: int(r.touch, 1), home: int(r.home, 1), dark: int(r.dark, 1),
-    rows_ms: int(r.rows, 600000), long_n: int(r.long, 9999), long_ms: int(r.longest, 600000), mins: MINS.includes(r.mins) ? r.mins : "",
+    rows_ms: Number.isFinite(r.rows) ? int(r.rows, 600000) : null, long_n: int(r.long, 9999), long_ms: int(r.longest, 600000), mins: MINS.includes(r.mins) ? r.mins : "",
     use_day: int(use.day, 999), use_place: int(use.place, 999), use_records: int(use.records, 999), issues: JSON.stringify(issues),
   };
 }

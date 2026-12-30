@@ -36,6 +36,9 @@ test("error text: addresses, coordinates and data are removed, code names stay",
   const e = cleanMessage(new Error('Failed https://api.open-meteo.com/v1/forecast?latitude=59.33&longitude=18.07 for "Hemma" at 59.33, 18.07'));
   assert.doesNotMatch(e, /59|18|Hemma|open-meteo/);
   assert.equal(cleanMessage(new SyntaxError('Unexpected token, "{"name": Hemma" is not valid JSON')), "SyntaxError");
+  assert.equal(cleanMessage(new TypeError('can\'t convert "Hemma" to BigInt')), "TypeError: can't convert <text> to BigInt");
+  assert.equal(cleanMessage(new TypeError('can\'t access property "tmax", x is undefined')), 'TypeError: can\'t access property "tmax", x is undefined');
+  assert.equal(cleanMessage(new RangeError("Invalid time zone specified: Europe/Stockholm")), "RangeError: Invalid time zone specified: <zone>");
   assert.ok(cleanMessage(new Error("x".repeat(999))).length <= 160);
   assert.equal(cleanMessage(undefined), "Error: ");
 });
@@ -116,13 +119,15 @@ before(async () => { if (skip) return; srv = await serve(); browser = await chro
 after(async () => { await browser?.close(); await srv?.close(); });
 
 const PLACE = { name: "Hemligby", region: "Testlän", lat: 59.3293, lon: 18.0686, timezone: "Europe/Stockholm" };
-async function open({ enabled = true, consent = null, place = PLACE, size = { width: 360, height: 780 }, fail = false, css = "" } = {}) {
+async function open({ enabled = true, consent = null, place = PLACE, size = { width: 360, height: 780 }, fail = false, css = "", swap = {} } = {}) {
   const ctx = await browser.newContext({ viewport: size, locale: "sv-SE", timezoneId: "Europe/Stockholm", hasTouch: true, serviceWorkers: "block" });
   const sent = [], errors = [];
   await ctx.route(/^https?:\/\//, async (r) => {
     const url = r.request().url(), cors = { "access-control-allow-origin": "*" };
     if (url === `${srv.url}diag-test`) { sent.push(r.request().postData()); return r.fulfill({ status: 204 }); }
     if (enabled && url.endsWith("/js/diag-config.js")) return r.fulfill({ contentType: "text/javascript", body: `export const DIAG_URL = "${srv.url}diag-test";` });
+    const own = Object.keys(swap).find((p) => url.endsWith(p));
+    if (own) return r.fulfill({ contentType: own.endsWith(".js") ? "text/javascript" : "text/html", body: swap[own] });
     if (css && url.endsWith("/css/app.css")) return r.fulfill({ contentType: "text/css", body: file("css/app.css") + css });
     if (url.startsWith(srv.url)) return r.continue();
     if (fail && url.includes("api.open-meteo.com")) return r.fulfill({ status: 500, body: "down", headers: cors });
@@ -140,7 +145,7 @@ async function open({ enabled = true, consent = null, place = PLACE, size = { wi
     if (c) localStorage.setItem("rc.diag", c);
   }, [place, consent]);
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.__raincheck && /\d/.test(document.querySelector("#rows .row .tt b")?.textContent || ""));
+  if (!swap["/js/main.js"]) await page.waitForFunction(() => window.__raincheck && /\d/.test(document.querySelector("#rows .row .tt b")?.textContent || ""));
   const hide = () => page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -221,6 +226,51 @@ test("a report tells what went wrong and nothing about the user", { skip }, asyn
   assert.equal(JSON.parse(cleanReport(r).issues).length, r.issues.length, "the receiver keeps all of it");
   await hide();
   assert.equal(sent.length, 1, "nothing new, nothing sent");
+  await ctx.close();
+});
+
+test("a yes counts from then on, a no reaches other open tabs", { skip }, async () => {
+  const { ctx, page, sent, hide } = await open();
+  await page.evaluate(() => { const t = performance.now(); while (performance.now() - t < 400); }); // a freeze before the yes
+  await page.click("#placeBtn"); await page.waitForTimeout(350);
+  await page.click("#diagSwitch");
+  await hide();
+  const r = JSON.parse(sent[0]);
+  assert.deepEqual([r.long, r.rows, r.use, r.issues], [0, null, {}, []]);
+  assert.equal(cleanReport(r).rows_ms, null);
+  const other = await ctx.newPage();
+  await other.goto(srv.url);
+  await other.evaluate(() => localStorage.setItem("rc.diag", "no"));
+  await page.evaluate(() => { setTimeout(() => { throw new Error("in the first tab"); }); });
+  await hide();
+  assert.equal(sent.length, 1);
+  await ctx.close();
+});
+
+test("a main.js the browser cannot parse is reported; an older index.html does not break the start", { skip }, async () => {
+  const bad = await open({ consent: "yes", swap: { "/js/main.js": "let a = 1;\nlet a = 2;" } });
+  await bad.page.waitForTimeout(500);
+  await bad.hide();
+  const r = JSON.parse(bad.sent[0]);
+  assert.equal(r.rows, 0, "no temperatures were ever shown");
+  assert.ok(r.issues.some((i) => i.k === "error" && i.what === "SyntaxError" && /^main\.js:2:/.test(i.at)), bad.sent[0]);
+  await bad.ctx.close();
+
+  const old = file("index.html").replace(/<section class="ask"[\s\S]*?<\/section>/, "").replace(/<div id="diagBox"[\s\S]*?<\/div>\s*<\/div>/, "");
+  assert.doesNotMatch(old, /diagSwitch|askYes/);
+  const o = await open({ consent: "yes", swap: { [new URL(srv.url).port + "/"]: old } }); // boot runs to its last line (window.__raincheck)
+  assert.equal(await o.page.locator("#ask").count(), 0);
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
+
+test("the list is checked again when the screen turns", { skip }, async () => {
+  const { ctx, page, sent, hide } = await open({ consent: "yes", size: { width: 820, height: 1180 }, css: "@media (orientation:landscape){.row .pr{transform:translateX(-60px)}}" });
+  await page.waitForTimeout(1500);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.waitForTimeout(1500);
+  await hide();
+  assert.ok(JSON.parse(sent[0]).issues.some((i) => i.k === "layout"), sent[0]);
   await ctx.close();
 });
 
