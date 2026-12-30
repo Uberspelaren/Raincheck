@@ -38,6 +38,10 @@ The approved UI is `docs/mockup-v3.html` (Henrik approved v3 on 2026-11-28). Ope
 ### Place
 - Default: the first time the app is opened each day it starts on the current position; a place picked by hand stays for the rest of that day. If geolocation is refused it is not asked for again (except from "Min position"); if refused or unavailable, use the last place, else Stockholm. Search by name with the Open-Meteo geocoding API. Remember the last place and a few favourites in localStorage. A favourite can be given an own name ("Hemma"), shown everywhere instead of the place name; its real name moves to the small line.
 
+### Anonymous diagnostics (Henrik 2026-12-30)
+- Henrik: "bara något som jag inte kan se men sen om du får diagnostiken så ser du liksom att oj här har vi gjort en miss", above all for iPads, iPhones and browsers he does not have.
+- Asked once per device, off until a yes, a switch under Plats. Sends device type, browser, screen size, load time, errors, failed sources, rapid repeated taps and text that does not fit. Never an id, a place, a favourite or text from the screen. Receiver: a Cloudflare Worker with D1. The feature is off until its address is set. Everything about it is in `docs/diagnostics.md`.
+
 ### Language and look
 - Swedish UI text. Fonts, colours, light/dark themes and layout as in the mockup.
 - Mobile first (390 × ~700 px must fit the ten rows and the dock), works on desktop.

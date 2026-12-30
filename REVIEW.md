@@ -27,6 +27,7 @@ The reviewer goes through every point for each pull request and reports pass / f
 - API data validated and clamped before use.
 - Workflows: minimal permissions, actions pinned by SHA, no secrets, no `pull_request_target`, committed JSON validated.
 - No secrets or personal data in the repo.
+- Diagnostics (`js/diag.js`, `worker/diag/`): nothing collected or sent before a yes; no id, place, favourite, coordinate or screen text in a report; a new field is added to the text under Plats and to `docs/diagnostics.md`.
 
 ## 4. Correctness
 - Dates are handled in the place's time zone (use the API's `timezone=auto` and `utc_offset_seconds`), including around DST changes and the new year.

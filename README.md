@@ -50,6 +50,7 @@ Never point tests at the live APIs: from shared cloud IPs Open-Meteo answers 429
 | `js/pace.js` | runs long background work in short slices so the page never freezes |
 | `js/cache.js` | IndexedDB (memory fallback when blocked) |
 | `js/ui/*.js` | list, ribbon, day sheet, place panel, records sheet |
+| `js/diag.js`, `js/ui/consent.js`, `worker/diag/` | anonymous diagnostics after a yes, and their receiver; see `docs/diagnostics.md` |
 | `sw.js` | app shell offline, network first |
 | `scripts/snapshot.mjs` | the scheduled snapshot job; reuses the app's providers and validator |
 | `scripts/smhi-stations.mjs` | builds `data/smhi-stations.json` (all SMHI stations with their periods of record) |
