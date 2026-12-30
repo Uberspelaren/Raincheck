@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="preload" href="fonts/familjen-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/diag.js"></script>
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -80,6 +81,13 @@
     <div class="themes" id="themes" role="radiogroup" aria-label="Tema">
       <button class="q" data-theme="auto" role="radio">Auto</button><button class="q" data-theme="light" role="radio">Ljust</button><button class="q" data-theme="dark" role="radio">Mörkt</button>
     </div>
+    <div id="diagBox" hidden>
+      <h2 class="sub">Anonym diagnostik</h2>
+      <div class="diag-row">
+        <p class="note left" id="diagNote">Hjälper oss att hitta fel. Skickar enhetstyp, webbläsare, skärmstorlek, laddtid, ungefär hur länge appen är öppen, vilka vyer som öppnas, fel, text som inte får plats och upprepade snabba tryck. Aldrig platser, favoriter, något id eller det du skriver. Tas emot via Cloudflare utan att IP-adressen sparas och raderas efter 90 dagar.</p>
+        <button class="q" id="diagSwitch" type="button" role="switch" aria-checked="false" aria-label="Anonym diagnostik" aria-describedby="diagNote">Av</button>
+      </div>
+    </div>
     <p class="note left">Väderdata från <a href="https://open-meteo.com/" rel="noopener noreferrer" target="_blank">Open-Meteo</a> (CC BY 4.0), reserv från <a href="https://api.met.no/" rel="noopener noreferrer" target="_blank">MET Norway</a>. Isuppskattningen är grov – kontrollera alltid isen på plats.</p>
   </div>
 </section>
@@ -95,6 +103,11 @@
     <div class="recs" id="recs"></div>
     <p class="note left">Topplistan bygger på dygnsvärden från ERA5 (Open-Meteo), en modell med rutor på ungefär 25 km. En väderstation kan ha mätt mer eller mindre. Den senaste veckan är inte med ännu. Tryck på en rad för att resa till dagen.</p>
   </div>
+</section>
+
+<section class="ask" id="ask" aria-label="Fråga om anonym diagnostik" hidden>
+  <p>Får appen skicka anonym diagnostik, som enhetstyp, laddtid och fel, så att vi hittar missar? Aldrig dina platser. Du kan ändra dig under Plats.</p>
+  <div><button class="q" id="askNo" type="button">Nej tack</button><button class="q" id="askYes" type="button">Ja</button></div>
 </section>
 
 <nav class="dock" id="dock" aria-label="Tidsresa">

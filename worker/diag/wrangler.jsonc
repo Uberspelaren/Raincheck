@@ -1,0 +1,9 @@
+{
+  "name": "raincheck-diag",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": false }, // request logs would hold IP-related data
+  "triggers": { "crons": ["23 3 * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "raincheck-diag", "database_id": "SET-AT-DEPLOY" }]
+}

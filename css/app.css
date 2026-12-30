@@ -195,6 +195,15 @@ body.detail .quick{display:none}
 .rd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rr{font-size:11px;color:var(--muted);white-space:nowrap;text-align:right}
 
+/* anonymous diagnostics: the switch under Plats, and the question that is asked once, just above the dock */
+.diag-row{display:flex;gap:12px;align-items:flex-start;margin-top:6px}
+.diag-row .note{flex:1;min-width:0;margin:0}
+.ask{position:fixed;z-index:5;left:50%;transform:translateX(-50%);bottom:calc(var(--dock-h) + 8px);width:min(100vw - 24px,440px);
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 14px;box-shadow:0 8px 30px rgb(0 0 0 / .14);font-size:13px}
+.ask p{margin:0 0 10px}
+.ask div{display:flex;gap:8px}
+.ask .q{flex:1}
+
 /* dock */
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:color-mix(in oklch,var(--surface) 94%,transparent);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);
@@ -284,6 +293,8 @@ body.detail .quick{display:none}
   .rv{font-size:17px}
   .rk,.rr{font-size:13px}
   .sub{font-size:13px}
+
+  .ask{bottom:calc(max(var(--frame-pad), env(safe-area-inset-bottom,0px) + 8px) + var(--dock-h) + 8px);font-size:15px}
 
   /* ribbon card */
   .q{font-size:15px;padding:8px 16px}

@@ -8,6 +8,8 @@ import { $, h, replace } from "./ui/dom.js";
 import { createDayList } from "./ui/list.js";
 import { renderDetail } from "./ui/sheet.js";
 import { createRecordsPanel } from "./ui/records.js";
+import * as diag from "./diag.js";
+import { createConsent } from "./ui/consent.js";
 import { createRibbon } from "./ui/ribbon.js";
 import { applyTheme, createPlacePanel, lastPosition, locate, placePicked, placeTitle, positionDue, savePlace, storedPlace, STOCKHOLM } from "./ui/place.js";
 
@@ -20,7 +22,7 @@ async function boot() {
   try { navigator.storage?.persist?.().catch(() => {}); } catch { /* not supported */ }
   const net = createNet();
   const cache = await openCache();
-  const data = new WeatherData({ cache, net, log: (where, e) => console.warn(`[raincheck] ${where}:`, e?.message || e) });
+  const data = new WeatherData({ cache, net, log: (where, e) => { console.warn(`[raincheck] ${where}:`, e?.message || e); diag.sourceFailed(where, e); } });
   const firstRun = !storedPlace();
   // the first open of the day starts where the device was last found, until the position is in
   let place = (positionDue() && lastPosition()) || storedPlace() || STOCKHOLM;
@@ -66,7 +68,12 @@ async function boot() {
     $("retry").hidden = !(s.text ? s.retry : hist.retry);
   }
   /** Data or day changed: put the anchor on top and redraw the rows in view. */
-  function renderList() { list.scrollTo(anchor); list.refresh(); renderHeader(); }
+  function renderList() { list.scrollTo(anchor); list.refresh(); renderHeader(); noteRows(); }
+  let rowsNoted = false;
+  function noteRows() {
+    if (rowsNoted || !/\d/.test($("rowsIn").querySelector(".tt b")?.textContent || "")) return;
+    rowsNoted = true; diag.rowsShown(); diag.checkLayout("list");
+  }
   function renderOpenDay() {
     if (detail === null) return;
     renderDetail({ n: detail, today, getDay: data.getDay, normals: data.normals, currentHour: data.currentHour(), start: nav.start, end: nav.end, obs: data.stations.obs, place: data.place, tz: data.tz, offset: data.offset });
@@ -92,7 +99,7 @@ async function boot() {
     rafRender = requestAnimationFrame(() => {
       rafRender = 0;
       refreshToday();
-      list.refresh(); renderHeader(); renderOpenDay(); renderStatus(); // never moves the scroll position
+      list.refresh(); noteRows(); renderHeader(); renderOpenDay(); renderStatus(); // never moves the scroll position
     });
   };
 
@@ -134,6 +141,7 @@ async function boot() {
     renderOpenDay(); ribbon.syncTo(focusDay());
     data.getNormals();
     needData();
+    diag.opened("day");
     $("back").focus({ preventScroll: true });
   }
   function closeDetail() {
@@ -318,7 +326,7 @@ async function boot() {
     prefetchTimer = setTimeout(() => { if (place === p) data.ensureRecords(); }, RECORDS_PREFETCH_DELAY_MS);
   }
   const panel = createPlacePanel({ getCurrent: () => place, onPick: pickPlace, onFavsChange: renderHeader, search: (q) => geocode(net, q) });
-  $("placeBtn").addEventListener("click", () => panel.open());
+  $("placeBtn").addEventListener("click", () => { panel.open(); diag.opened("place"); });
 
   /* ---------- records: a top list per category; a tap travels to the day ---------- */
   const records = createRecordsPanel({
@@ -331,7 +339,7 @@ async function boot() {
       openDetail(n);
     },
   });
-  $("recBtn").addEventListener("click", () => records.open());
+  $("recBtn").addEventListener("click", () => { records.open(); diag.opened("records"); });
   $("retry").addEventListener("click", async () => { await data.refreshForecast({ force: true }); needData(); });
 
   /* ---------- layout ---------- */
@@ -365,6 +373,7 @@ async function boot() {
   needData();
   prefetchRecords();
   if (firstRun) locateForToday();
+  createConsent({ mayAsk: !firstRun });
   addEventListener("online", () => { data.refreshForecast({ force: data.status.layer !== "live" && data.status.layer !== "fresh" }); needData(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (refreshToday()) { renderOpenDay(); needData(); } data.refreshForecast(); locateForToday(); } });
   // roll "today" over at local midnight while the app stays open (checked each minute; timers sleep in background tabs)
@@ -379,6 +388,7 @@ async function boot() {
 
 boot().catch((e) => {
   console.error(e);
+  diag.error(e, "boot");
   const s = document.getElementById("status");
   if (s) { s.classList.remove("empty"); document.getElementById("statusText").textContent = "Något gick fel vid start. Ladda om sidan."; }
 });
